@@ -143,6 +143,15 @@ static __device__ __forceinline__ void ggml_cuda_prefetch_l2(const void * p) {
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 }
 
+template <typename T>
+static __device__ __forceinline__ T ggml_cuda_nt_load(const T * ptr) {
+#if defined(GGML_USE_HIP) && defined(RDNA3)
+    return __builtin_nontemporal_load(ptr);
+#else
+    return *ptr;
+#endif // defined(GGML_USE_HIP) && defined(RDNA3)
+}
+
 static __device__ __forceinline__ void ggml_cuda_pdl_sync() {
 #if defined(GGML_CUDA_USE_PDL) && __CUDA_ARCH__ >= GGML_CUDA_CC_HOPPER
     cudaGridDependencySynchronize();
@@ -1466,6 +1475,28 @@ struct ggml_tensor_extra_gpu {
 struct ggml_cuda_graph;
 struct ggml_cuda_stream_context;
 
+// Cache key separating graph arenas by token bucket and node count for speculative decoding
+struct ggml_cuda_graph_key {
+    const void * first_node_ptr = nullptr;
+    int          token_bucket   = 0;
+    int          n_nodes        = 0;
+
+    bool operator==(const ggml_cuda_graph_key & other) const {
+        return first_node_ptr == other.first_node_ptr &&
+               token_bucket == other.token_bucket &&
+               n_nodes == other.n_nodes;
+    }
+};
+
+struct ggml_cuda_graph_key_hash {
+    size_t operator()(const ggml_cuda_graph_key & key) const noexcept {
+        size_t seed = std::hash<const void *>{}(key.first_node_ptr);
+        seed ^= std::hash<int>{}(key.token_bucket) + (size_t) 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
+        seed ^= std::hash<int>{}(key.n_nodes)      + (size_t) 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
+        return seed;
+    }
+};
+
 struct ggml_backend_cuda_context {
     int device;
     std::string name;
@@ -1482,15 +1513,14 @@ struct ggml_backend_cuda_context {
     int curr_stream_no = 0;
 
 #ifdef USE_CUDA_GRAPH
-    // Map from first_node_ptr to cuda_graph - allows multiple graphs per context
-    // when the computation is split across CPU/GPU (e.g., with --n-cpu-moe)
-    std::unordered_map<const void *, std::unique_ptr<ggml_cuda_graph>> cuda_graphs;
+    // Map from (first_node_ptr, token_bucket, n_nodes) to cuda_graph
+    std::unordered_map<ggml_cuda_graph_key, std::unique_ptr<ggml_cuda_graph>, ggml_cuda_graph_key_hash> cuda_graphs;
 
     int64_t next_graph_eviction_time = 0;
     int64_t last_graph_use_time = 0;
 
     // defined in ggml-cuda.cu, which includes graph.cuh
-    ggml_cuda_graph * cuda_graph(const void * first_node_ptr, int64_t time_now = ggml_time_us());
+    ggml_cuda_graph * cuda_graph(const ggml_cuda_graph_key & key, int64_t time_now = ggml_time_us());
 
     // Check if any CUDA graph is enabled for this context (used by kernels that need to know
     // if graphs are in use without having access to the specific graph key)
@@ -1552,6 +1582,16 @@ struct ggml_backend_cuda_context {
 
     // pool
     std::unique_ptr<ggml_cuda_pool> pools[GGML_CUDA_MAX_DEVICES][GGML_CUDA_MAX_STREAMS];
+    int32_t * moe_router_counters = nullptr;
+
+    int32_t * get_moe_router_counters() {
+        if (moe_router_counters == nullptr) {
+            ggml_cuda_set_device(device);
+            CUDA_CHECK(cudaMalloc(&moe_router_counters, 16 * sizeof(int32_t)));
+            CUDA_CHECK(cudaMemset(moe_router_counters, 0, 16 * sizeof(int32_t)));
+        }
+        return moe_router_counters;
+    }
 
     static std::unique_ptr<ggml_cuda_pool> new_pool_for_device(ggml_backend_cuda_context & ctx, int device, int stream_no);
 
@@ -1579,6 +1619,10 @@ struct ggml_cuda_mm_fusion_args_host {
     const ggml_tensor * shared_up = nullptr;
     const ggml_tensor * shared_gate = nullptr;
     ggml_tensor * shared_dst = nullptr;
+    float out_scale = 1.0f;
+    bool has_out_scale = false;
+    ggml_tensor * out_silu_dst = nullptr;
+    int32_t out_silu_rows = 0;
 };
 struct ggml_cuda_mm_fusion_args_device {
     const void * x_bias = nullptr;
@@ -1592,6 +1636,13 @@ struct ggml_cuda_mm_fusion_args_device {
     const void * shared_gate = nullptr;
     float * shared_dst = nullptr;
     uint32_t shared_stride_col_dst = 0;
+    bool disable_nt = false;
+    bool dense_nt = false;
+    float out_scale = 1.0f;
+    bool has_out_scale = false;
+    float * out_silu_dst = nullptr;
+    int32_t out_silu_rows = 0;
+    uint32_t out_silu_stride_col = 0;
 };
 
 struct ggml_cuda_kernel_launch_params {

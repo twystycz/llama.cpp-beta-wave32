@@ -144,7 +144,7 @@ bool ggml_cuda_flash_attn_ext_tile_shall_use_sparse(const int cc, const ggml_ten
         return false;
     }
 
-    if (GGML_CUDA_CC_IS_GCN(cc)) {
+    if (GGML_CUDA_CC_IS_GCN(cc) || GGML_CUDA_CC_IS_RDNA3(cc)) {
         // Sparse compaction is not beneficial when the selected positions exceed 25% of the KV cache.
         if (n_kv_max > n_kv/4) {
             return false;
@@ -190,6 +190,18 @@ bool ggml_cuda_flash_attn_ext_tile_shall_use_sparse(const int cc, const ggml_ten
 
     return false;
 }
+
+bool ggml_cuda_flash_attn_ext_vec_shall_use_sparse(const int cc, const ggml_tensor * dst, const int D) {
+    static const bool disabled = [] {
+        const char * env = getenv("GGML_HIP_NO_SPARSE_VEC");
+        return env != nullptr && std::atoi(env) != 0;
+    }();
+    if (disabled) {
+        return false;
+    }
+    return GGML_CUDA_CC_IS_RDNA3(cc) && (D == 128 || D == 256) &&
+           ggml_cuda_flash_attn_ext_tile_shall_use_sparse(cc, dst, D, D);
+}
 #endif // GGML_USE_HIP
 
 bool ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(const int cc, const ggml_tensor * dst, const int ncols1, const int ncols2) {
@@ -217,7 +229,11 @@ bool ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(const int cc, const ggml_
     // the dense kernel handles up to 64/ncols2 queries per K/V pass, the single-query gather has to beat that
     const int64_t n_gather = (ncols1 == 1 ? std::min<int64_t>(Q->ne[1], 64/ncols2) : ncols1) * (int64_t) n_kv_max;
 
-    return ((GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc)) || amd_mfma_available(cc)) && dst->src[5] == nullptr &&
+    const bool arch_ok = (GGML_CUDA_CC_IS_NVIDIA(cc) && turing_mma_available(cc)) || amd_mfma_available(cc) ||
+        (amd_wmma_available(cc) && ggml_cuda_flash_attn_ext_mma_f16_may_use_sparse(int(Q->ne[0]), int(V->ne[0]), ncols1, ncols2) &&
+         n_kv_max <= K->ne[1] / 4);
+
+    return arch_ok && dst->src[5] == nullptr &&
         mask != nullptr && n_kv_max > 0 && max_bias == 0.0f && logit_softcap == 0.0f &&
         mask->ne[0] == K->ne[1] && mask->ne[1] >= Q->ne[1] && mask->ne[2] == 1 &&
         K->ne[1] >= std::max<int64_t>(4096, GGML_CUDA_CC_IS_NVIDIA(cc) ? 2*n_gather : 2LL*n_kv_max);
@@ -856,6 +872,46 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
             return BEST_FATTN_KERNEL_MMA_F16;
         }
     }
+
+#ifdef GGML_USE_HIP
+    // On RDNA3 (gfx1100), run sparse QSA directly in VEC for quantized KV (zero F16 KV scratch);
+    // fall back to sparse TILE for F16 KV or larger batches when selective row dequant is available.
+    float logit_softcap = 0.0f;
+    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
+    if (GGML_CUDA_CC_IS_RDNA3(cc) && logit_softcap == 0.0f && !dst->src[5]) {
+        const bool quantized = ggml_is_quantized(K->type) || ggml_is_quantized(V->type);
+        if (can_use_vector_kernel && (Q->ne[0] == 128 || Q->ne[0] == 256) &&
+                (K->type != GGML_TYPE_F16 || V->type != GGML_TYPE_F16) &&
+                K->type != GGML_TYPE_F32 && V->type != GGML_TYPE_F32 &&
+                ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type) != nullptr &&
+                ggml_cuda_flash_attn_ext_vec_shall_use_sparse(cc, dst, Q->ne[0]) &&
+                (Q->ne[1] <= 16 || !(ggml_get_to_fp16_rows_cuda(K->type) && ggml_get_to_fp16_rows_cuda(V->type)))) {
+            return BEST_FATTN_KERNEL_VEC;
+        }
+        static const bool use_sparse_mma = [] {
+            const char * env = getenv("GGML_HIP_USE_SPARSE_MMA");
+            return env != nullptr && std::atoi(env) != 0;
+        }();
+        // On gfx1100 (RDNA3), flash_attn_ext_f16<256,256,8,8> spills 5231 VGPRs (2192 B/lane);
+        // sparse TILE is significantly faster at 32K-64K+ context.
+        if (use_sparse_mma && amd_wmma_available(cc) && gqa_opt_applies && Q->ne[0] == 256 && V->ne[0] == 256 && ncols2 == 8 &&
+                Q->ne[1] > 16 && ggml_cuda_flash_attn_ext_mma_f16_shall_use_sparse(cc, dst, 8, 8)) {
+            return BEST_FATTN_KERNEL_MMA_F16;
+        }
+        if (tile_kernel == BEST_FATTN_KERNEL_TILE &&
+                (!quantized || (ggml_get_to_fp16_rows_cuda(K->type) && ggml_get_to_fp16_rows_cuda(V->type))) &&
+                ggml_cuda_flash_attn_ext_tile_may_use_sparse(Q->ne[0], V->ne[0], ncols2, false) &&
+                ggml_cuda_flash_attn_ext_tile_shall_use_sparse(cc, dst, Q->ne[0], V->ne[0])) {
+            return BEST_FATTN_KERNEL_TILE;
+        }
+        if (can_use_vector_kernel && quantized &&
+                K->type != GGML_TYPE_F32 && V->type != GGML_TYPE_F32 &&
+                ggml_cuda_get_fattn_vec_case(Q->ne[0], K->type, V->type) != nullptr &&
+                Q->ne[1] <= 8) {
+            return BEST_FATTN_KERNEL_VEC;
+        }
+    }
+#endif // GGML_USE_HIP
 
     // AMD WMMA is faster than the tile kernel if the wide tiles with high arithmetic intensity can be utilized.
     if ((amd_wmma_available(cc) && gqa_opt_applies && Q->ne[0] <= 256) && Q->ne[0] != 40 && Q->ne[0] != 72 &&

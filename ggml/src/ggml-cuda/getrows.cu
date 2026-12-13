@@ -162,9 +162,9 @@ static void get_rows_cuda_q(
         const int64_t ne00, const size_t nb01, const size_t nb02, const size_t nb03,
         const int64_t ne10, const int64_t ne11, const int64_t ne12, const size_t nb10, const size_t nb11, const size_t nb12,
         const size_t nb1, const size_t nb2, const size_t nb3,
-        cudaStream_t stream) {
-    const dim3 block_dims(CUDA_GET_ROWS_BLOCK_SIZE, 1, 1);
-    const int block_num_y = (ne00 + 2*CUDA_GET_ROWS_BLOCK_SIZE - 1) / (2*CUDA_GET_ROWS_BLOCK_SIZE);
+        cudaStream_t stream, int block_size = CUDA_GET_ROWS_BLOCK_SIZE) {
+    const dim3 block_dims(block_size, 1, 1);
+    const int block_num_y = (ne00 + 2*block_size - 1) / (2*block_size);
     const dim3 block_nums(ne10, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
 
     // strides in elements
@@ -344,10 +344,14 @@ static void ggml_cuda_get_rows_switch_src0_type(
             get_rows_cuda_q<QK5_1, QR5_1, dequantize_q5_1>(src0_d, src1_d, dst_d,
                 ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
             break;
-        case GGML_TYPE_Q8_0:
+        case GGML_TYPE_Q8_0: {
+            const int device = ggml_cuda_get_device();
+            const int cc = ggml_cuda_info().devices[device].cc;
+            const int block_size = GGML_CUDA_CC_IS_RDNA3_0(cc) && ne00 == 128 ? 64 : CUDA_GET_ROWS_BLOCK_SIZE;
             get_rows_cuda_q<QK8_0, QR8_0, dequantize_q8_0>(src0_d, src1_d, dst_d,
-                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);
+                ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream, block_size);
             break;
+        }
         case GGML_TYPE_Q2_K:
             get_rows_cuda_kq<64, dst_t, dequantize_q2_K<dst_t>>(src0_d, src1_d, dst_d,
                 ne00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb1, nb2, nb3, stream);

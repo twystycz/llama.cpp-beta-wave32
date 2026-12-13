@@ -486,6 +486,131 @@ static __global__ void lightning_indexer_kernel_tile(
     }
 }
 
+#if defined(AMD_WMMA_AVAILABLE)
+template <int WARPS_PER_BLOCK, int K_VECS_PER_BLOCK, int64_t N_EMBD, int64_t N_HEAD, ggml_type TYPE_K>
+static __global__ void lightning_indexer_kernel_wmma_h4(
+        const float * Q, const char * K, const float * W, const half * M, float * dst,
+        int64_t n_stream, int64_t n_batch, int64_t n_kv,
+        size_t nb1, size_t nb2, size_t nb3,
+        size_t nbq1, size_t nbq2, size_t nbq3,
+        size_t nbk1, size_t nbk2, size_t nbk3,
+        size_t nbw1, size_t nbw2, size_t nbw3,
+        size_t nbm1, size_t nbm2, size_t nbm3,
+        int64_t nem3
+    ) {
+    GGML_UNUSED_VARS(nb2, nbk1, nbw2, nbm2);
+    constexpr int MMA_DIM           = 16;
+    constexpr int TOKENS_PER_BLOCK  = 16;
+    constexpr int WAVE_SIZE         = ggml_cuda_get_physical_warp_size();
+    constexpr int THREADS_PER_BLOCK = WARPS_PER_BLOCK * WAVE_SIZE;
+    constexpr int N_EMBD_PADDED     = N_EMBD + 8;
+    constexpr int N_EMBD_TILES      = N_EMBD / MMA_DIM;
+
+    static_assert(N_EMBD == 128 && K_VECS_PER_BLOCK == WARPS_PER_BLOCK * MMA_DIM, "bad wmma_h4 tile");
+
+    using tile_qk = ggml_cuda_mma::tile<MMA_DIM, MMA_DIM, float, ggml_cuda_mma::DATA_LAYOUT_J_MAJOR>;
+    constexpr ggml_cuda_mma::data_layout input_layout = ggml_cuda_mma::get_input_data_layout();
+
+    const int i_warp      = threadIdx.y;
+    const int i_lane      = threadIdx.x;
+    const int tid         = i_warp * WAVE_SIZE + i_lane;
+    const int start_kv    = blockIdx.x * K_VECS_PER_BLOCK;
+    const int start_batch = blockIdx.y * TOKENS_PER_BLOCK;
+    const int i_stream    = blockIdx.z;
+
+    __shared__ half  k_shared[K_VECS_PER_BLOCK][N_EMBD_PADDED];
+    __shared__ half  q_shared[TOKENS_PER_BLOCK][N_EMBD_PADDED];
+    __shared__ float w_shared[N_HEAD][TOKENS_PER_BLOCK];
+
+    // Stage K [64, 128] once per block.
+    constexpr int N_K_VEC = K_VECS_PER_BLOCK * (N_EMBD / 4);
+    for (int i = tid; i < N_K_VEC; i += THREADS_PER_BLOCK) {
+        const int r  = i / (N_EMBD / 4);
+        const int c4 = i % (N_EMBD / 4);
+        const int i_kv = start_kv + r;
+        if (i_kv < n_kv) {
+            const char * k_row = K + i_kv * nbk2 + i_stream * nbk3;
+            if constexpr (TYPE_K == GGML_TYPE_F16) {
+                *(int2 *) &k_shared[r][c4 * 4] = ((const int2 *) k_row)[c4];
+            } else if constexpr (TYPE_K == GGML_TYPE_F32) {
+                const float4 v = ((const float4 *) k_row)[c4];
+                const half2 h[2] = { make_half2(v.x, v.y), make_half2(v.z, v.w) };
+                ggml_cuda_memcpy_1<sizeof(h)>(&k_shared[r][c4 * 4], h);
+            } else if constexpr (TYPE_K == GGML_TYPE_BF16) {
+                constexpr dequantize_V_t dequantize_k = get_dequantize_V<GGML_TYPE_BF16, float, 4>();
+                float4 v;
+                dequantize_k(k_row, &v, c4 * 4);
+                const half2 h[2] = { make_half2(v.x, v.y), make_half2(v.z, v.w) };
+                ggml_cuda_memcpy_1<sizeof(h)>(&k_shared[r][c4 * 4], h);
+            } else {
+                constexpr dequantize_V_t dequantize_k = get_dequantize_V<TYPE_K, half, 4>();
+                dequantize_k(k_row, &k_shared[r][c4 * 4], c4 * 4);
+            }
+        } else {
+            *(int2 *) &k_shared[r][c4 * 4] = make_int2(0, 0);
+        }
+    }
+
+    if (tid < N_HEAD * TOKENS_PER_BLOCK) {
+        const int h = tid / TOKENS_PER_BLOCK;
+        const int r = tid % TOKENS_PER_BLOCK;
+        w_shared[h][r] = start_batch + r < n_batch ?
+            ((const float *) ((const char *) W + (start_batch + r) * nbw1 + i_stream * nbw3))[h] : 0.0f;
+    }
+
+    float score_acc[tile_qk::ne] = { 0.0f };
+
+    constexpr int N_Q_VEC = TOKENS_PER_BLOCK * (N_EMBD / 4);
+    for (int h = 0; h < N_HEAD; ++h) {
+        for (int i = tid; i < N_Q_VEC; i += THREADS_PER_BLOCK) {
+            const int r  = i / (N_EMBD / 4);
+            const int c4 = i % (N_EMBD / 4);
+            half2 qh[2] = { make_half2(0.0f, 0.0f), make_half2(0.0f, 0.0f) };
+            if (start_batch + r < n_batch) {
+                const float4 q = *(const float4 *) ((const char *) Q + h * nbq1 + (start_batch + r) * nbq2 + i_stream * nbq3 + c4 * sizeof(float4));
+                qh[0] = make_half2(q.x, q.y);
+                qh[1] = make_half2(q.z, q.w);
+            }
+            ggml_cuda_memcpy_1<sizeof(qh)>(&q_shared[r][c4 * 4], qh);
+        }
+        __syncthreads();
+
+        tile_qk Dqk;
+#pragma unroll
+        for (int et = 0; et < N_EMBD_TILES; ++et) {
+            ggml_cuda_mma::tile<MMA_DIM, MMA_DIM / 2, half2, input_layout> Aq;
+            ggml_cuda_mma::tile<MMA_DIM, MMA_DIM / 2, half2, input_layout> Bk;
+            ggml_cuda_mma::load_generic(Aq, (const half2 *) &q_shared[0][et * MMA_DIM], N_EMBD_PADDED / 2);
+            ggml_cuda_mma::load_generic(Bk, (const half2 *) &k_shared[i_warp * MMA_DIM][et * MMA_DIM], N_EMBD_PADDED / 2);
+            ggml_cuda_mma::mma(Dqk, Aq, Bk);
+        }
+
+#pragma unroll
+        for (int l = 0; l < Dqk.ne; ++l) {
+            const int tok_local = Dqk.get_i(l);
+            score_acc[l] += fmaxf(Dqk.x[l], 0.0f) * w_shared[h][tok_local];
+        }
+
+        if (h + 1 < N_HEAD) {
+            __syncthreads();
+        }
+    }
+
+#pragma unroll
+    for (int l = 0; l < tile_qk::ne; ++l) {
+        const int tok_local = tile_qk::get_i(l);
+        const int kv_local  = i_warp * MMA_DIM + tile_qk::get_j(l);
+        const int i_batch   = start_batch + tok_local;
+        const int i_kv      = start_kv + kv_local;
+        if (i_batch < n_batch && i_kv < n_kv) {
+            const half * m_base = (const half *) ((const char *) M + i_batch * nbm1 + (i_stream % nem3) * nbm3);
+            float * dst_base    = (float *) ((char *) dst + i_batch * nb1 + i_stream * nb3);
+            dst_base[i_kv] = score_acc[l] + __half2float(m_base[i_kv]);
+        }
+    }
+}
+#endif // defined(AMD_WMMA_AVAILABLE)
+
 #define LIGHTNING_INDEXER_CASE(lightning_indexer_kernel, n_embd, n_head, K, type_K)         \
     if (K->type == (type_K)) {                                                              \
         lightning_indexer_kernel<WARPS_PER_BLOCK, K_VECS_PER_BLOCK, n_embd, n_head, type_K> \
@@ -665,6 +790,29 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             GGML_ABORT("fatal error");
         }
     } else if (n_embd == 128 && n_head == 4 && n_batch >= LIGHTNING_INDEXER_TILE_TOKENS) {
+#if defined(AMD_WMMA_AVAILABLE)
+        if (amd_wmma_available(cc) && n_batch >= 16) {
+            constexpr int WARPS_PER_BLOCK  = 4;
+            constexpr int K_VECS_PER_BLOCK = 64;
+            constexpr int TOKENS_PER_BLOCK = 16;
+
+            dim3 block(ggml_cuda_info().devices[device].warp_size, WARPS_PER_BLOCK);
+            int num_kv_blocks    = (n_kv + K_VECS_PER_BLOCK - 1) / K_VECS_PER_BLOCK;
+            int num_batch_blocks = (n_batch + TOKENS_PER_BLOCK - 1) / TOKENS_PER_BLOCK;
+            dim3 grid(num_kv_blocks, num_batch_blocks, n_stream);
+
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_F16)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_Q4_0)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_Q4_1)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_Q5_0)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_Q5_1)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_Q8_0)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_F8_E4M3)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_BF16)
+            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_wmma_h4, 128, 4, k, GGML_TYPE_F32)
+            GGML_ABORT("fatal error");
+        }
+#endif // defined(AMD_WMMA_AVAILABLE)
         // too few heads for a wmma tile, the tile kernel shares the keys across the tokens
         constexpr int WARPS_PER_BLOCK = 8;
         constexpr int K_VECS_PER_BLOCK = 64;

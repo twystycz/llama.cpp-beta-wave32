@@ -32,3 +32,11 @@ bool ggml_cuda_should_use_topk_moe(const ggml_tensor * gating_op,
                                    const ggml_tensor * weights,
                                    const ggml_tensor * logits,
                                    const ggml_tensor * ids);
+
+void ggml_cuda_op_moe_router_topk_256(ggml_backend_cuda_context & ctx,
+                                      const ggml_tensor *         w_gate,
+                                      const ggml_tensor *         cur,
+                                      ggml_tensor *               logits_scratch,
+                                      ggml_tensor *               weights,
+                                      ggml_tensor *               ids,
+                                      float                       clamp_val);

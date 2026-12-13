@@ -266,6 +266,108 @@ static __global__ void mul_mat_vec_f(
             const T_y2 * y2 = (const T_y2 *) y;
 //TODO: add support for ggml_cuda_mad for hip_bfloat162
 #if defined(GGML_USE_HIP)
+            const bool can_vec128 = (ncols2 >= 4) && ((ncols2 & 3) == 0) &&
+                ((uintptr_t) x & 15) == 0 && ((uintptr_t) y & 15) == 0 &&
+                (!has_fusion || !use_gate || ((uintptr_t) gate_x & 15) == 0) &&
+                ((stride_col_y2 & 3) == 0);
+            if (can_vec128) {
+                const int ncols8 = ncols2 >> 2;
+                const uint4 * x8 = (const uint4 *) x;
+                const uint4 * gate_x8 = nullptr;
+                if constexpr (has_fusion) {
+                    if (use_gate) {
+                        gate_x8 = (const uint4 *) gate_x;
+                    }
+                }
+                const int stride_col_y8 = stride_col_y2 >> 2;
+                for (int col8 = tid; col8 < ncols8; col8 += block_size) {
+                    const uint4 vx = x8[col8];
+                    const float tx0 = __uint_as_float((vx.x & 0xFFFFu) << 16);
+                    const float tx1 = __uint_as_float(vx.x & 0xFFFF0000u);
+                    const float tx2 = __uint_as_float((vx.y & 0xFFFFu) << 16);
+                    const float tx3 = __uint_as_float(vx.y & 0xFFFF0000u);
+                    const float tx4 = __uint_as_float((vx.z & 0xFFFFu) << 16);
+                    const float tx5 = __uint_as_float(vx.z & 0xFFFF0000u);
+                    const float tx6 = __uint_as_float((vx.w & 0xFFFFu) << 16);
+                    const float tx7 = __uint_as_float(vx.w & 0xFFFF0000u);
+
+                    uint4 vg = make_uint4(0, 0, 0, 0);
+                    float tg0 = 0.0f, tg1 = 0.0f, tg2 = 0.0f, tg3 = 0.0f;
+                    float tg4 = 0.0f, tg5 = 0.0f, tg6 = 0.0f, tg7 = 0.0f;
+                    if constexpr (has_fusion) {
+                        if (use_gate) {
+                            vg = gate_x8[col8];
+                            tg0 = __uint_as_float((vg.x & 0xFFFFu) << 16);
+                            tg1 = __uint_as_float(vg.x & 0xFFFF0000u);
+                            tg2 = __uint_as_float((vg.y & 0xFFFFu) << 16);
+                            tg3 = __uint_as_float(vg.y & 0xFFFF0000u);
+                            tg4 = __uint_as_float((vg.z & 0xFFFFu) << 16);
+                            tg5 = __uint_as_float(vg.z & 0xFFFF0000u);
+                            tg6 = __uint_as_float((vg.w & 0xFFFFu) << 16);
+                            tg7 = __uint_as_float(vg.w & 0xFFFF0000u);
+                        }
+                    }
+
+#pragma unroll
+                    for (int j = 0; j < ncols_dst; ++j) {
+                        if constexpr (std::is_same_v<T_y, float>) {
+                            const float4 * yf4 = (const float4 *) (y2 + int64_t(j) * stride_col_y2) + (int64_t) col8 * 2;
+                            const float4 ylo = yf4[0];
+                            const float4 yhi = yf4[1];
+                            ggml_cuda_mad(sumf[j], tx0, ylo.x);
+                            ggml_cuda_mad(sumf[j], tx1, ylo.y);
+                            ggml_cuda_mad(sumf[j], tx2, ylo.z);
+                            ggml_cuda_mad(sumf[j], tx3, ylo.w);
+                            ggml_cuda_mad(sumf[j], tx4, yhi.x);
+                            ggml_cuda_mad(sumf[j], tx5, yhi.y);
+                            ggml_cuda_mad(sumf[j], tx6, yhi.z);
+                            ggml_cuda_mad(sumf[j], tx7, yhi.w);
+                            if constexpr (has_fusion) {
+                                if (use_gate) {
+                                    ggml_cuda_mad(sumf_gate[j], tg0, ylo.x);
+                                    ggml_cuda_mad(sumf_gate[j], tg1, ylo.y);
+                                    ggml_cuda_mad(sumf_gate[j], tg2, ylo.z);
+                                    ggml_cuda_mad(sumf_gate[j], tg3, ylo.w);
+                                    ggml_cuda_mad(sumf_gate[j], tg4, yhi.x);
+                                    ggml_cuda_mad(sumf_gate[j], tg5, yhi.y);
+                                    ggml_cuda_mad(sumf_gate[j], tg6, yhi.z);
+                                    ggml_cuda_mad(sumf_gate[j], tg7, yhi.w);
+                                }
+                            }
+                        } else {
+                            const uint4 vy = ((const uint4 *) y2)[int64_t(j) * stride_col_y8 + col8];
+                            const float ty0 = __uint_as_float((vy.x & 0xFFFFu) << 16);
+                            const float ty1 = __uint_as_float(vy.x & 0xFFFF0000u);
+                            const float ty2 = __uint_as_float((vy.y & 0xFFFFu) << 16);
+                            const float ty3 = __uint_as_float(vy.y & 0xFFFF0000u);
+                            const float ty4 = __uint_as_float((vy.z & 0xFFFFu) << 16);
+                            const float ty5 = __uint_as_float(vy.z & 0xFFFF0000u);
+                            const float ty6 = __uint_as_float((vy.w & 0xFFFFu) << 16);
+                            const float ty7 = __uint_as_float(vy.w & 0xFFFF0000u);
+                            ggml_cuda_mad(sumf[j], tx0, ty0);
+                            ggml_cuda_mad(sumf[j], tx1, ty1);
+                            ggml_cuda_mad(sumf[j], tx2, ty2);
+                            ggml_cuda_mad(sumf[j], tx3, ty3);
+                            ggml_cuda_mad(sumf[j], tx4, ty4);
+                            ggml_cuda_mad(sumf[j], tx5, ty5);
+                            ggml_cuda_mad(sumf[j], tx6, ty6);
+                            ggml_cuda_mad(sumf[j], tx7, ty7);
+                            if constexpr (has_fusion) {
+                                if (use_gate) {
+                                    ggml_cuda_mad(sumf_gate[j], tg0, ty0);
+                                    ggml_cuda_mad(sumf_gate[j], tg1, ty1);
+                                    ggml_cuda_mad(sumf_gate[j], tg2, ty2);
+                                    ggml_cuda_mad(sumf_gate[j], tg3, ty3);
+                                    ggml_cuda_mad(sumf_gate[j], tg4, ty4);
+                                    ggml_cuda_mad(sumf_gate[j], tg5, ty5);
+                                    ggml_cuda_mad(sumf_gate[j], tg6, ty6);
+                                    ggml_cuda_mad(sumf_gate[j], tg7, ty7);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             const int * x2 = (const int *) x;
             const int * gate_x2 = nullptr;
             if constexpr (has_fusion) {
@@ -298,6 +400,7 @@ static __global__ void mul_mat_vec_f(
                         }
                     }
                 }
+            }
             }
 #else
             const nv_bfloat162 * x2 = (const nv_bfloat162 *) x;
@@ -404,7 +507,12 @@ static __global__ void mul_mat_vec_f(
 
     if constexpr (has_fusion) {
         if (ids && channel_x < 0) {
-            dst[tid*stride_col_dst + row] = 0.0f;
+            if (fusion.out_silu_dst != nullptr && row < fusion.out_silu_rows) {
+                float * silu_dst = fusion.out_silu_dst + int64_t(sample_dst) * stride_sample_dst + int64_t(channel_dst) * stride_channel_dst;
+                silu_dst[tid * int64_t(fusion.out_silu_stride_col) + row] = 0.0f;
+            } else {
+                dst[tid*stride_col_dst + row] = 0.0f;
+            }
             return;
         }
         if (use_scale) {
@@ -440,6 +548,14 @@ static __global__ void mul_mat_vec_f(
                     break;
             }
         }
+        if (fusion.has_out_scale) {
+            value *= fusion.out_scale;
+        }
+        if (fusion.out_silu_dst != nullptr && row < fusion.out_silu_rows) {
+            float * silu_dst = fusion.out_silu_dst + int64_t(sample_dst) * stride_sample_dst + int64_t(channel_dst) * stride_channel_dst;
+            silu_dst[tid * int64_t(fusion.out_silu_stride_col) + row] = ggml_cuda_op_silu_single(value);
+            return;
+        }
     }
 
     dst[tid*stride_col_dst + row] = value;
@@ -464,8 +580,9 @@ static void mul_mat_vec_f_switch_fusion(
 
     const ggml_cuda_kernel_launch_params launch_params = {block_nums, block_dims, nbytes_shared, stream};
 
+    const bool has_out_epilogue = fusion.has_out_scale || fusion.out_silu_dst != nullptr;
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-        fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+        fusion.x_scale != nullptr || fusion.gate_scale != nullptr || has_out_epilogue;
     if constexpr (ncols_dst == 1) {
         if (has_fusion) {
             ggml_cuda_kernel_launch(mul_mat_vec_f<T, type_acc, ncols_dst, block_size, true, is_multi_token_id, T_y>, launch_params,
@@ -475,6 +592,14 @@ static void mul_mat_vec_f_switch_fusion(
             return;
        }
     }
+    if (has_out_epilogue && !(fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
+            fusion.x_scale != nullptr || fusion.gate_scale != nullptr)) {
+        ggml_cuda_kernel_launch(mul_mat_vec_f<T, type_acc, ncols_dst, block_size, true, is_multi_token_id, T_y>, launch_params,
+            x, y, ids, fusion, dst, ncols, nchannels_y, stride_row, stride_col_y, stride_col_dst,
+            channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
+            sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
+        return;
+    }
 
     GGML_ASSERT(!has_fusion && "fusion only supported for ncols_dst=1");
 
@@ -483,6 +608,107 @@ static void mul_mat_vec_f_switch_fusion(
         channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
         sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
 
+}
+
+template <int rows_per_warp, int nwarps, int ncols_dst, typename T_y = float>
+static __global__ void mul_mat_vec_bf16_vec128_rdna3(
+        const nv_bfloat16 * __restrict__ x_ptr, const T_y * __restrict__ y_ptr, float * __restrict__ dst_ptr,
+        const int ncols8, const int nrows,
+        const int stride_row8, const int stride_col_y8, const int stride_col_dst,
+        const uint3 channel_ratio, const int stride_channel_x8, const int stride_channel_y8, const int stride_channel_dst,
+        const uint3 sample_ratio, const int stride_sample_x8, const int stride_sample_y8, const int stride_sample_dst) {
+    constexpr int warp_size = 32;
+    const int tid = threadIdx.x;
+    const int lane = tid & (warp_size - 1);
+    const int warp_id = tid / warp_size;
+    const int row_base = (blockIdx.x * nwarps + warp_id) * rows_per_warp;
+    if (row_base >= nrows) {
+        return;
+    }
+
+    const int channel_dst = blockIdx.y;
+    const int sample_dst = blockIdx.z;
+    const int channel_x = fastdiv((uint32_t) channel_dst, channel_ratio);
+    const int sample_x  = fastdiv((uint32_t) sample_dst, sample_ratio);
+
+    const uint4 * x_base8 = (const uint4 *) x_ptr
+        + int64_t(sample_x) * stride_sample_x8
+        + int64_t(channel_x) * stride_channel_x8
+        + int64_t(row_base) * stride_row8;
+    const char * y_base = (const char *) (y_ptr + int64_t(sample_dst) * (stride_sample_y8 * 8) + int64_t(channel_dst) * (stride_channel_y8 * 8));
+    float * dst = dst_ptr + int64_t(sample_dst) * stride_sample_dst + int64_t(channel_dst) * stride_channel_dst;
+
+    float sumf[rows_per_warp][ncols_dst];
+#pragma unroll
+    for (int r = 0; r < rows_per_warp; ++r) {
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            sumf[r][j] = 0.0f;
+        }
+    }
+
+    for (int col8 = lane; col8 < ncols8; col8 += warp_size) {
+        float ty[ncols_dst][8];
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            if constexpr (std::is_same_v<T_y, float>) {
+                const float4 * yf4 = (const float4 *) (y_base + (int64_t(j) * stride_col_y8 + col8) * 8 * sizeof(float));
+                const float4 ylo = yf4[0];
+                const float4 yhi = yf4[1];
+                ty[j][0] = ylo.x; ty[j][1] = ylo.y; ty[j][2] = ylo.z; ty[j][3] = ylo.w;
+                ty[j][4] = yhi.x; ty[j][5] = yhi.y; ty[j][6] = yhi.z; ty[j][7] = yhi.w;
+            } else {
+                const uint4 vy = *((const uint4 *) (y_base + (int64_t(j) * stride_col_y8 + col8) * 8 * sizeof(nv_bfloat16)));
+                ty[j][0] = __uint_as_float((vy.x & 0xFFFFu) << 16);
+                ty[j][1] = __uint_as_float(vy.x & 0xFFFF0000u);
+                ty[j][2] = __uint_as_float((vy.y & 0xFFFFu) << 16);
+                ty[j][3] = __uint_as_float(vy.y & 0xFFFF0000u);
+                ty[j][4] = __uint_as_float((vy.z & 0xFFFFu) << 16);
+                ty[j][5] = __uint_as_float(vy.z & 0xFFFF0000u);
+                ty[j][6] = __uint_as_float((vy.w & 0xFFFFu) << 16);
+                ty[j][7] = __uint_as_float(vy.w & 0xFFFF0000u);
+            }
+        }
+
+#pragma unroll
+        for (int r = 0; r < rows_per_warp; ++r) {
+            if (row_base + r < nrows) {
+                const uint4 vx = x_base8[int64_t(r) * stride_row8 + col8];
+                const float tx0 = __uint_as_float((vx.x & 0xFFFFu) << 16);
+                const float tx1 = __uint_as_float(vx.x & 0xFFFF0000u);
+                const float tx2 = __uint_as_float((vx.y & 0xFFFFu) << 16);
+                const float tx3 = __uint_as_float(vx.y & 0xFFFF0000u);
+                const float tx4 = __uint_as_float((vx.z & 0xFFFFu) << 16);
+                const float tx5 = __uint_as_float(vx.z & 0xFFFF0000u);
+                const float tx6 = __uint_as_float((vx.w & 0xFFFFu) << 16);
+                const float tx7 = __uint_as_float(vx.w & 0xFFFF0000u);
+#pragma unroll
+                for (int j = 0; j < ncols_dst; ++j) {
+                    ggml_cuda_mad(sumf[r][j], tx0, ty[j][0]);
+                    ggml_cuda_mad(sumf[r][j], tx1, ty[j][1]);
+                    ggml_cuda_mad(sumf[r][j], tx2, ty[j][2]);
+                    ggml_cuda_mad(sumf[r][j], tx3, ty[j][3]);
+                    ggml_cuda_mad(sumf[r][j], tx4, ty[j][4]);
+                    ggml_cuda_mad(sumf[r][j], tx5, ty[j][5]);
+                    ggml_cuda_mad(sumf[r][j], tx6, ty[j][6]);
+                    ggml_cuda_mad(sumf[r][j], tx7, ty[j][7]);
+                }
+            }
+        }
+    }
+
+#pragma unroll
+    for (int r = 0; r < rows_per_warp; ++r) {
+        if (row_base + r < nrows) {
+#pragma unroll
+            for (int j = 0; j < ncols_dst; ++j) {
+                const float sum = warp_reduce_sum<warp_size, true>(sumf[r][j]);
+                if (lane == 0) {
+                    dst[int64_t(j) * stride_col_dst + row_base + r] = sum;
+                }
+            }
+        }
+    }
 }
 
 template <typename T, typename type_acc, int ncols_dst, bool is_multi_token_id = false, typename T_y = float>
@@ -504,7 +730,52 @@ void launch_mul_mat_vec_f_cuda(
     const uint3 sample_ratio_fd  = init_fastdiv_values(nsamples_dst  / nsamples_x);
 
     const int device = ggml_cuda_get_device();
+    const int cc = ggml_cuda_info().devices[device].cc;
     const int warp_size = ggml_cuda_info().devices[device].warp_size;
+
+    const bool mmvf_has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
+        fusion.x_scale != nullptr || fusion.gate_scale != nullptr ||
+        fusion.has_out_scale || fusion.out_silu_dst != nullptr;
+
+    if constexpr (std::is_same_v<T, nv_bfloat16> && !is_multi_token_id && ncols_dst <= 4) {
+        if (!ids && !mmvf_has_fusion && warp_size == 32 && GGML_CUDA_CC_IS_RDNA(cc) &&
+                ncols <= 2048 && nrows >= 64 && ncols % 8 == 0 &&
+                stride_row % 8 == 0 && stride_col_y % 8 == 0 &&
+                stride_channel_x % 8 == 0 && stride_channel_y % 8 == 0 &&
+                stride_sample_x % 8 == 0 && stride_sample_y % 8 == 0 &&
+                ((uintptr_t) x % 16 == 0) && ((uintptr_t) y % 16 == 0) &&
+                nchannels_y == nchannels_dst) {
+            if (ncols <= 1024) {
+                constexpr int rpw = 2;
+                constexpr int nw  = 4;
+                constexpr int rpb = rpw * nw;
+                const dim3 block_nums((nrows + rpb - 1) / rpb, nchannels_dst, nsamples_or_ntokens);
+                const dim3 block_dims(warp_size * nw, 1, 1);
+                const ggml_cuda_kernel_launch_params launch_params = { block_nums, block_dims, 0, stream };
+                ggml_cuda_kernel_launch(
+                    mul_mat_vec_bf16_vec128_rdna3<rpw, nw, ncols_dst, T_y>, launch_params,
+                    x, y, dst, (int)(ncols / 8), (int) nrows,
+                    (int)(stride_row / 8), (int)(stride_col_y / 8), (int) stride_col_dst,
+                    channel_ratio_fd, (int)(stride_channel_x / 8), (int)(stride_channel_y / 8), (int) stride_channel_dst,
+                    sample_ratio_fd, (int)(stride_sample_x / 8), (int)(stride_sample_y / 8), (int) stride_sample_dst);
+                return;
+            } else {
+                constexpr int rpw = 1;
+                constexpr int nw  = 1;
+                constexpr int rpb = rpw * nw;
+                const dim3 block_nums((nrows + rpb - 1) / rpb, nchannels_dst, nsamples_or_ntokens);
+                const dim3 block_dims(warp_size * nw, 1, 1);
+                const ggml_cuda_kernel_launch_params launch_params = { block_nums, block_dims, 0, stream };
+                ggml_cuda_kernel_launch(
+                    mul_mat_vec_bf16_vec128_rdna3<rpw, nw, ncols_dst, T_y>, launch_params,
+                    x, y, dst, (int)(ncols / 8), (int) nrows,
+                    (int)(stride_row / 8), (int)(stride_col_y / 8), (int) stride_col_dst,
+                    channel_ratio_fd, (int)(stride_channel_x / 8), (int)(stride_channel_y / 8), (int) stride_channel_dst,
+                    sample_ratio_fd, (int)(stride_sample_x / 8), (int)(stride_sample_y / 8), (int) stride_sample_dst);
+                return;
+            }
+        }
+    }
 
     int64_t block_size_best = warp_size;
     int64_t niter_best      = (ncols + 2*warp_size - 1) / (2*warp_size);
@@ -735,7 +1006,7 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
 
     if (fusion) {
         GGML_ASSERT( !ids || dst->ne[2] == 1);
-        GGML_ASSERT(  ids || dst->ne[1] == 1);
+        GGML_ASSERT(  ids || dst->ne[1] == 1 || fusion->has_out_scale || fusion->out_silu_dst != nullptr);
         GGML_ASSERT((fusion->x_scale == nullptr && fusion->gate_scale == nullptr) || src0->type == GGML_TYPE_F8_E4M3);
         if (fusion->x_bias) {
             GGML_ASSERT(fusion->x_bias->type == GGML_TYPE_F32);
@@ -768,6 +1039,14 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
         }
         fusion_local.glu_op = fusion->glu_op;
         fusion_local.glu_limit = fusion->glu_limit;
+        fusion_local.out_scale = fusion->out_scale;
+        fusion_local.has_out_scale = fusion->has_out_scale;
+        if (fusion->out_silu_dst) {
+            GGML_ASSERT(fusion->out_silu_dst->type == GGML_TYPE_F32);
+            fusion_local.out_silu_dst = (float *) fusion->out_silu_dst->data;
+            fusion_local.out_silu_rows = fusion->out_silu_rows;
+            fusion_local.out_silu_stride_col = (uint32_t) (fusion->out_silu_dst->nb[1] / sizeof(float));
+        }
     }
 
     const int64_t s01 = src0->nb[1] / ts_src0;
@@ -1025,5 +1304,127 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, in
             return ne11 <= MMVF_MAX_BATCH_SIZE;
         default:
             return false;
+    }
+}
+
+template <int nw, int ncols_dst>
+static __global__ void mul_mat_vec_bf16_hc_pre_gated_rdna3(
+        const nv_bfloat16 * __restrict__ w_up,
+        const float       * __restrict__ lo,
+        const float       * __restrict__ xn,
+        float             * __restrict__ dst,
+        const int n_embd,
+        const int stride_lo,
+        const int sx1,
+        const int sx2,
+        const int sd1,
+        const float scale) {
+    constexpr int warp_size = 32;
+    constexpr int hc = 4;
+    const int tid = threadIdx.x;
+    const int lane = tid & (warp_size - 1);
+    const int warp_id = tid / warp_size;
+    const int e = blockIdx.x * nw + warp_id;
+
+    __shared__ float s_lo[ncols_dst][256];
+#pragma unroll
+    for (int t = 0; t < ncols_dst; ++t) {
+        s_lo[t][tid]       = lo[int64_t(t) * stride_lo + tid];
+        s_lo[t][tid + 128] = lo[int64_t(t) * stride_lo + tid + 128];
+    }
+    __syncthreads();
+
+    if (e >= n_embd) {
+        return;
+    }
+
+    float ly[ncols_dst][8];
+#pragma unroll
+    for (int t = 0; t < ncols_dst; ++t) {
+        const float4 * lp = (const float4 *) &s_lo[t][lane * 8];
+        const float4 l0 = lp[0];
+        const float4 l1 = lp[1];
+        ly[t][0] = l0.x; ly[t][1] = l0.y; ly[t][2] = l0.z; ly[t][3] = l0.w;
+        ly[t][4] = l1.x; ly[t][5] = l1.y; ly[t][6] = l1.z; ly[t][7] = l1.w;
+    }
+
+    const uint4 * w8 = (const uint4 *) w_up;
+    float acc[ncols_dst];
+#pragma unroll
+    for (int t = 0; t < ncols_dst; ++t) {
+        acc[t] = 0.0f;
+    }
+
+#pragma unroll
+    for (int s = 0; s < hc; ++s) {
+        const int row = e + s * n_embd;
+        const uint4 vx = w8[int64_t(row) * 32 + lane];
+        const float tx0 = __uint_as_float((vx.x & 0xFFFFu) << 16);
+        const float tx1 = __uint_as_float(vx.x & 0xFFFF0000u);
+        const float tx2 = __uint_as_float((vx.y & 0xFFFFu) << 16);
+        const float tx3 = __uint_as_float(vx.y & 0xFFFF0000u);
+        const float tx4 = __uint_as_float((vx.z & 0xFFFFu) << 16);
+        const float tx5 = __uint_as_float(vx.z & 0xFFFF0000u);
+        const float tx6 = __uint_as_float((vx.w & 0xFFFFu) << 16);
+        const float tx7 = __uint_as_float(vx.w & 0xFFFF0000u);
+
+#pragma unroll
+        for (int t = 0; t < ncols_dst; ++t) {
+            float dot = 0.0f;
+            ggml_cuda_mad(dot, tx0, ly[t][0]);
+            ggml_cuda_mad(dot, tx1, ly[t][1]);
+            ggml_cuda_mad(dot, tx2, ly[t][2]);
+            ggml_cuda_mad(dot, tx3, ly[t][3]);
+            ggml_cuda_mad(dot, tx4, ly[t][4]);
+            ggml_cuda_mad(dot, tx5, ly[t][5]);
+            ggml_cuda_mad(dot, tx6, ly[t][6]);
+            ggml_cuda_mad(dot, tx7, ly[t][7]);
+            const float gate = warp_reduce_sum<warp_size, true>(dot);
+            if (lane == 0) {
+                const float xv = xn[int64_t(t) * sx2 + int64_t(s) * sx1 + e];
+                acc[t] += xv * (1.0f / (1.0f + expf(-gate)));
+            }
+        }
+    }
+
+    if (lane == 0) {
+#pragma unroll
+        for (int t = 0; t < ncols_dst; ++t) {
+            dst[int64_t(t) * sd1 + e] = scale * acc[t];
+        }
+    }
+}
+
+void ggml_cuda_op_hc_up_pre_gated(
+        ggml_backend_cuda_context & ctx,
+        const ggml_tensor * w_up, const ggml_tensor * lo, const ggml_tensor * xn, ggml_tensor * dst,
+        float scale) {
+    const int n_embd = (int) xn->ne[0];
+    const int nt = (int) xn->ne[2];
+    const int stride_lo = (int) (lo->nb[1] / sizeof(float));
+    const int sx1 = (int) (xn->nb[1] / sizeof(float));
+    const int sx2 = (int) (xn->nb[2] / sizeof(float));
+    const int sd1 = (int) (dst->nb[1] / sizeof(float));
+
+    constexpr int nw = 4;
+    const dim3 block_nums((n_embd + nw - 1) / nw, 1, 1);
+    const dim3 block_dims(32 * nw, 1, 1);
+    const ggml_cuda_kernel_launch_params launch_params = { block_nums, block_dims, 0, ctx.stream() };
+
+    const nv_bfloat16 * w_ptr  = (const nv_bfloat16 *) w_up->data;
+    const float       * lo_ptr = (const float *) lo->data;
+    const float       * xn_ptr = (const float *) xn->data;
+    float             * d_ptr  = (float *) dst->data;
+
+    switch (nt) {
+        case 1: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 1>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 2: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 2>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 3: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 3>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 4: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 4>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 5: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 5>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 6: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 6>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 7: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 7>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        case 8: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 8>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+        default: GGML_ABORT("unsupported nt for hc_up_pre_gated");
     }
 }

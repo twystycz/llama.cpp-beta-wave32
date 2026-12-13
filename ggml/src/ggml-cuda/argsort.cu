@@ -202,7 +202,7 @@ template<ggml_sort_order order>
 static __global__ void k_argsort_f32_i32(const float * x, int * dst, const int ncols, int ncols_pad) {
     const int row = blockIdx.x;
 
-    const float * x_row = x + row * ncols;
+    const float * x_row = x + (size_t) row * ncols;
     extern __shared__ int dst_row[];
 
     // initialize indices
@@ -223,16 +223,19 @@ static __global__ void k_argsort_f32_i32(const float * x, int * dst, const int n
 
     // copy the result to dst without the padding
     for (int col = threadIdx.x; col < ncols; col += blockDim.x) {
-        dst[row * ncols + col] = dst_row[col];
+        dst[(size_t) row * ncols + col] = dst_row[col];
     }
 }
 
 static int next_power_of_2(int x) {
-    int n = 1;
-    while (n < x) {
+    if (x <= 1) {
+        return 1;
+    }
+    int64_t n = 1;
+    while (n < (int64_t) x) {
         n *= 2;
     }
-    return n;
+    return (int) n;
 }
 
 void argsort_f32_i32_cuda_bitonic(const float *   x,

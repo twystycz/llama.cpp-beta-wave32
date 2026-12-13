@@ -336,8 +336,57 @@ static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst, 
     dst[i] = ggml_cuda_cast<T>(op(ggml_cuda_cast<float>(x[j0])) * ggml_cuda_cast<float>(g[j1]));
 }
 
+template <float (*op)(float), bool fast_contiguous>
+static __global__ void unary_gated_op_f32_vec4_kernel(
+        const float4 * __restrict__ x,
+        const float4 * __restrict__ g,
+        float4       * __restrict__ dst,
+        const uint32_t k4,
+        const uint32_t n4,
+        const uint32_t o0_4,
+        const uint32_t o1_4) {
+    const uint32_t i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= k4) {
+        return;
+    }
+
+    uint32_t j0 = i;
+    uint32_t j1 = i;
+    if constexpr (!fast_contiguous) {
+        const uint32_t row = i / n4;
+        const uint32_t col = i % n4;
+        j0 = row * o0_4 + col;
+        j1 = (o0_4 == o1_4) ? j0 : (row * o1_4 + col);
+    }
+
+    const float4 xv = x[j0];
+    const float4 gv = g[j1];
+    dst[i] = make_float4(op(xv.x) * gv.x, op(xv.y) * gv.y, op(xv.z) * gv.z, op(xv.w) * gv.w);
+}
+
 template <float (*op)(float), typename T>
 static void unary_gated_cuda(const T * x, const T * g, T * dst, const int64_t k, const int64_t n, const int64_t o0, const int64_t o1, cudaStream_t stream) {
+    if constexpr (std::is_same_v<T, float>) {
+        if ((k & 3) == 0 && (n & 3) == 0 && (o0 & 3) == 0 && (o1 & 3) == 0 &&
+            (((uintptr_t) x & 15) == 0) && (((uintptr_t) g & 15) == 0) && (((uintptr_t) dst & 15) == 0) &&
+            k <= UINT32_MAX) {
+            const uint32_t k4   = (uint32_t) (k  >> 2);
+            const uint32_t n4   = (uint32_t) (n  >> 2);
+            const uint32_t o0_4 = (uint32_t) (o0 >> 2);
+            const uint32_t o1_4 = (uint32_t) (o1 >> 2);
+            constexpr uint32_t bs = 64;
+            const uint32_t num_blocks = (k4 + bs - 1) / bs;
+            const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params((dim3) num_blocks, bs, 0, stream);
+            if (k4 == n4 || (o0_4 == n4 && o1_4 == n4)) {
+                ggml_cuda_kernel_launch(unary_gated_op_f32_vec4_kernel<op, true>, lp,
+                    (const float4 *) x, (const float4 *) g, (float4 *) dst, k4, n4, o0_4, o1_4);
+            } else {
+                ggml_cuda_kernel_launch(unary_gated_op_f32_vec4_kernel<op, false>, lp,
+                    (const float4 *) x, (const float4 *) g, (float4 *) dst, k4, n4, o0_4, o1_4);
+            }
+            return;
+        }
+    }
     const int64_t num_blocks = (k + CUDA_GLU_BLOCK_SIZE - 1) / CUDA_GLU_BLOCK_SIZE;
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params((dim3)num_blocks, CUDA_GLU_BLOCK_SIZE, 0, stream);
     ggml_cuda_kernel_launch(unary_gated_op_kernel<op, T>, launch_params, x, g, dst, k, n, o0, o1);

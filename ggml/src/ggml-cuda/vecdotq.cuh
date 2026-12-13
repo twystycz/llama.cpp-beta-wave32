@@ -3,6 +3,7 @@
 #include "common.cuh"
 
 #include <cstdint>
+#include <cstring>
 
 static __device__ __forceinline__ int get_int_b1(const void * x, const int & i32) {
     const uint8_t * x8 = (const uint8_t *) x;
@@ -24,8 +25,21 @@ static __device__ __forceinline__ int get_int_b2(const void * x, const int & i32
     return x32;
 }
 
+static __device__ __forceinline__ int get_int_b2_nt(const void * x, const int & i32) {
+    const uint16_t * x16 = (const uint16_t *) x; // assume at least 2 byte alignment
+
+    const uint32_t lo = ggml_cuda_nt_load(&x16[2*i32 + 0]);
+    const uint32_t hi = ggml_cuda_nt_load(&x16[2*i32 + 1]);
+
+    return (int) (lo | (hi << 16));
+}
+
 static __device__ __forceinline__ int get_int_b4(const void * x, const int & i32) {
     return ((const int *) x)[i32]; // assume at least 4 byte alignment
+}
+
+static __device__ __forceinline__ int get_int_b4_nt(const void * x, const int & i32) {
+    return ggml_cuda_nt_load(&((const int *) x)[i32]); // assume at least 4 byte alignment
 }
 
 // q4 contains 8 indices with 4 bit each.
@@ -874,7 +888,8 @@ static __device__ __forceinline__ float vec_dot_q5_1_q8_1(
     return vec_dot_q5_1_q8_1_impl<VDR_Q5_1_Q8_1_MMVQ>(vl, vh, u, bq5_1->dm, bq8_1->ds);
 }
 
-static __device__ __forceinline__ float vec_dot_q8_0_q8_1(
+template <bool nt>
+static __device__ __forceinline__ float vec_dot_q8_0_q8_1_base(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
     const block_q8_0 * bq8_0 = (const block_q8_0 *) vbq + kbx;
@@ -884,11 +899,32 @@ static __device__ __forceinline__ float vec_dot_q8_0_q8_1(
 
 #pragma unroll
     for (int i = 0; i < VDR_Q8_0_Q8_1_MMVQ; ++i) {
-        v[i] = get_int_b2(bq8_0->qs, iqs + i);
+        if constexpr (nt) {
+            v[i] = get_int_b2_nt(bq8_0->qs, iqs + i);
+        } else {
+            v[i] = get_int_b2(bq8_0->qs, iqs + i);
+        }
         u[i] = get_int_b4(bq8_1->qs, iqs + i);
     }
 
-    return vec_dot_q8_0_q8_1_impl<float, VDR_Q8_0_Q8_1_MMVQ>(v, u, bq8_0->d, __low2half(bq8_1->ds));
+    half d;
+    if constexpr (nt) {
+        const uint16_t d_raw = ggml_cuda_nt_load((const uint16_t *) &bq8_0->d);
+        memcpy(&d, &d_raw, sizeof(d));
+    } else {
+        d = bq8_0->d;
+    }
+    return vec_dot_q8_0_q8_1_impl<float, VDR_Q8_0_Q8_1_MMVQ>(v, u, d, __low2half(bq8_1->ds));
+}
+
+static __device__ __forceinline__ float vec_dot_q8_0_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q8_0_q8_1_base<false>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_q8_0_q8_1_nt(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q8_0_q8_1_base<true>(vbq, bq8_1, kbx, iqs);
 }
 
 static __device__ __forceinline__ float vec_dot_q2_K_q8_1(
@@ -927,7 +963,8 @@ static __device__ __forceinline__ float vec_dot_q2_K_q8_1(
     return vec_dot_q2_K_q8_1_impl_mmvq(v, u, scales, bq2_K->dm, d8);
 }
 
-static __device__ __forceinline__ float vec_dot_q3_K_q8_1(
+template <bool nt>
+static __device__ __forceinline__ float vec_dot_q3_K_q8_1_base(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
     const block_q3_K * bq3_K = (const block_q3_K *) vbq + kbx;
@@ -936,14 +973,27 @@ static __device__ __forceinline__ float vec_dot_q3_K_q8_1(
     const int bq8_offset = QR3_K * (iqs / (QI3_K/2));
     const int iqs8 = iqs % QI8_1;
 
-    const float d = bq3_K->d;
+    float d;
+    if constexpr (nt) {
+        const uint16_t d_raw = ggml_cuda_nt_load((const uint16_t *) &bq3_K->d);
+        half dh;
+        memcpy(&dh, &d_raw, sizeof(dh));
+        d = dh;
+    } else {
+        d = bq3_K->d;
+    }
 
     int vl[VDR_Q3_K_Q8_1_MMVQ];
     int vh[VDR_Q3_K_Q8_1_MMVQ];
 #pragma unroll
     for (int j = 0; j < VDR_Q3_K_Q8_1_MMVQ; ++j) {
-        vl[j] = get_int_b2(bq3_K->qs, iqs + j);
-        vh[j] = get_int_b2(bq3_K->hmask, iqs8 + j) >> bq8_offset;
+        if constexpr (nt) {
+            vl[j] = get_int_b2_nt(bq3_K->qs, iqs + j);
+            vh[j] = get_int_b2_nt(bq3_K->hmask, iqs8 + j) >> bq8_offset;
+        } else {
+            vl[j] = get_int_b2(bq3_K->qs, iqs + j);
+            vh[j] = get_int_b2(bq3_K->hmask, iqs8 + j) >> bq8_offset;
+        }
     }
 
     // sub-block 8*(iqs/8) + 2*i + (iqs8 >= QI8_1/2) for shift i:
@@ -952,7 +1002,11 @@ static __device__ __forceinline__ float vec_dot_q3_K_q8_1(
     int scales[3];
 #pragma unroll
     for (int l = 0; l < 3; ++l) {
-        scales[l] = get_int_b2(bq3_K->scales, l) >> sc_shift;
+        if constexpr (nt) {
+            scales[l] = get_int_b2_nt(bq3_K->scales, l) >> sc_shift;
+        } else {
+            scales[l] = get_int_b2(bq3_K->scales, l) >> sc_shift;
+        }
     }
 
     int    u[VDR_Q3_K_Q8_1_MMVQ*QR3_K];
@@ -970,7 +1024,18 @@ static __device__ __forceinline__ float vec_dot_q3_K_q8_1(
     return vec_dot_q3_K_q8_1_impl_mmvq(vl, vh, u, scales, d, d8);
 }
 
-static __device__ __forceinline__ float vec_dot_q4_K_q8_1(
+static __device__ __forceinline__ float vec_dot_q3_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q3_K_q8_1_base<false>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_q3_K_q8_1_nt(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q3_K_q8_1_base<true>(vbq, bq8_1, kbx, iqs);
+}
+
+template <bool nt>
+static __device__ __forceinline__ float vec_dot_q4_K_q8_1_base(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
     const block_q4_K * bq4_K = (const block_q4_K *) vbq + kbx;
@@ -988,17 +1053,29 @@ static __device__ __forceinline__ float vec_dot_q4_K_q8_1(
     // iqs = 12..15 -> bq8_offset = 6, want q4_offset = 96, 100, 104, 108
 
     const int * q4 = (const int *)(bq4_K->qs + 16 * bq8_offset + 4 * ((iqs/2)%4));
-    v[0] = q4[0];
-    v[1] = q4[4];
+    if constexpr (nt) {
+        v[0] = ggml_cuda_nt_load(&q4[0]);
+        v[1] = ggml_cuda_nt_load(&q4[4]);
+    } else {
+        v[0] = q4[0];
+        v[1] = q4[4];
+    }
 
     // branchless so nvcc can hoist this out of the ncols_dst loop
     const uint16_t * scales = (const uint16_t *)bq4_K->scales;
     const int j  = bq8_offset/2;
     const int jm = j & 1;
 
-    const uint32_t s0 = scales[jm + 0];
-    const uint32_t s2 = scales[jm + 2];
-    const uint32_t s4 = scales[jm + 4];
+    uint32_t s0, s2, s4;
+    if constexpr (nt) {
+        s0 = ggml_cuda_nt_load(&scales[jm + 0]);
+        s2 = ggml_cuda_nt_load(&scales[jm + 2]);
+        s4 = ggml_cuda_nt_load(&scales[jm + 4]);
+    } else {
+        s0 = scales[jm + 0];
+        s2 = scales[jm + 2];
+        s4 = scales[jm + 4];
+    }
 
     const uint32_t hi = (uint32_t) -(int32_t) (j >= 2);
 
@@ -1017,10 +1094,29 @@ static __device__ __forceinline__ float vec_dot_q4_K_q8_1(
         u[2*i+1] = q8[4];
     }
 
-    return vec_dot_q4_K_q8_1_impl_vmmq(v, u, sc, m, bq4_K->dm, d8);
+    half2 dm;
+    if constexpr (nt) {
+        const uint32_t dm_raw = ggml_cuda_nt_load((const uint32_t *) &bq4_K->dm);
+        memcpy(&dm, &dm_raw, sizeof(dm));
+    } else {
+        dm = bq4_K->dm;
+    }
+
+    return vec_dot_q4_K_q8_1_impl_vmmq(v, u, sc, m, dm, d8);
 }
 
-static __device__ __forceinline__ float vec_dot_q5_K_q8_1(
+static __device__ __forceinline__ float vec_dot_q4_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q4_K_q8_1_base<false>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_q4_K_q8_1_nt(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q4_K_q8_1_base<true>(vbq, bq8_1, kbx, iqs);
+}
+
+template <bool nt>
+static __device__ __forceinline__ float vec_dot_q5_K_q8_1_base(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
     const block_q5_K * bq5_K = (const block_q5_K *) vbq + kbx;
@@ -1034,20 +1130,33 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1(
     const int * ql = (const int *)(bq5_K->qs + 16 * bq8_offset + 4 * ((iqs/2)%4));
     const int * qh = (const int *)(bq5_K->qh + 4 * ((iqs/2)%4));
 
-    vl[0] = ql[0];
-    vl[1] = ql[4];
-
-    vh[0] = qh[0] >> bq8_offset;
-    vh[1] = qh[4] >> bq8_offset;
+    if constexpr (nt) {
+        vl[0] = ggml_cuda_nt_load(&ql[0]);
+        vl[1] = ggml_cuda_nt_load(&ql[4]);
+        vh[0] = ggml_cuda_nt_load(&qh[0]) >> bq8_offset;
+        vh[1] = ggml_cuda_nt_load(&qh[4]) >> bq8_offset;
+    } else {
+        vl[0] = ql[0];
+        vl[1] = ql[4];
+        vh[0] = qh[0] >> bq8_offset;
+        vh[1] = qh[4] >> bq8_offset;
+    }
 
     // same as q4_K
     const uint16_t * scales = (const uint16_t *)bq5_K->scales;
     const int j  = bq8_offset/2;
     const int jm = j & 1;
 
-    const uint32_t s0 = scales[jm + 0];
-    const uint32_t s2 = scales[jm + 2];
-    const uint32_t s4 = scales[jm + 4];
+    uint32_t s0, s2, s4;
+    if constexpr (nt) {
+        s0 = ggml_cuda_nt_load(&scales[jm + 0]);
+        s2 = ggml_cuda_nt_load(&scales[jm + 2]);
+        s4 = ggml_cuda_nt_load(&scales[jm + 4]);
+    } else {
+        s0 = scales[jm + 0];
+        s2 = scales[jm + 2];
+        s4 = scales[jm + 4];
+    }
 
     const uint32_t hi = (uint32_t) -(int32_t) (j >= 2);
 
@@ -1068,10 +1177,29 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1(
         u[2*i+1] = q8[4];
     }
 
-    return vec_dot_q5_K_q8_1_impl_vmmq(vl, vh, u, sc, m, bq5_K->dm, d8);
+    half2 dm;
+    if constexpr (nt) {
+        const uint32_t dm_raw = ggml_cuda_nt_load((const uint32_t *) &bq5_K->dm);
+        memcpy(&dm, &dm_raw, sizeof(dm));
+    } else {
+        dm = bq5_K->dm;
+    }
+
+    return vec_dot_q5_K_q8_1_impl_vmmq(vl, vh, u, sc, m, dm, d8);
 }
 
-static __device__ __forceinline__ float vec_dot_q6_K_q8_1(
+static __device__ __forceinline__ float vec_dot_q5_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q5_K_q8_1_base<false>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_q5_K_q8_1_nt(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q5_K_q8_1_base<true>(vbq, bq8_1, kbx, iqs);
+}
+
+template <bool nt>
+static __device__ __forceinline__ float vec_dot_q6_K_q8_1_base(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
     const block_q6_K * bq6_K = (const block_q6_K *) vbq + kbx;
@@ -1084,11 +1212,23 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1(
     int vh[VDR_Q6_K_Q8_1_MMVQ];
 #pragma unroll
     for (int j = 0; j < VDR_Q6_K_Q8_1_MMVQ; ++j) {
-        vl[j] = get_int_b2(bq6_K->ql, iqs + j);
-        vh[j] = get_int_b2(bq6_K->qh, (QI6_K/4) * (iqs / (QI6_K/2)) + iqs % (QI6_K/4) + j) >> vh_shift;
+        if constexpr (nt) {
+            vl[j] = get_int_b2_nt(bq6_K->ql, iqs + j);
+            vh[j] = get_int_b2_nt(bq6_K->qh, (QI6_K/4) * (iqs / (QI6_K/2)) + iqs % (QI6_K/4) + j) >> vh_shift;
+        } else {
+            vl[j] = get_int_b2(bq6_K->ql, iqs + j);
+            vh[j] = get_int_b2(bq6_K->qh, (QI6_K/4) * (iqs / (QI6_K/2)) + iqs % (QI6_K/4) + j) >> vh_shift;
+        }
     }
 
     const int8_t * scales = bq6_K->scales + scale_offset;
+    int8_t scales_local[VDR_Q6_K_Q8_1_MMVQ];
+    if constexpr (nt) {
+#pragma unroll
+        for (int j = 0; j < VDR_Q6_K_Q8_1_MMVQ; ++j) {
+            scales_local[j] = ggml_cuda_nt_load(scales + j);
+        }
+    }
 
     int    u[VDR_Q6_K_Q8_1_MMVQ*QR6_K];
     float d8[QR6_K];
@@ -1102,7 +1242,24 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1(
         d8[i] = __low2float(bq8_1[bq8_offset + 2*i].ds);
     }
 
-    return vec_dot_q6_K_q8_1_impl_mmvq(vl, vh, u, scales, bq6_K->d, d8);
+    half d;
+    if constexpr (nt) {
+        const uint16_t d_raw = ggml_cuda_nt_load((const uint16_t *) &bq6_K->d);
+        memcpy(&d, &d_raw, sizeof(d));
+    } else {
+        d = bq6_K->d;
+    }
+    return vec_dot_q6_K_q8_1_impl_mmvq(vl, vh, u, nt ? scales_local : scales, d, d8);
+}
+
+static __device__ __forceinline__ float vec_dot_q6_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q6_K_q8_1_base<false>(vbq, bq8_1, kbx, iqs);
+}
+
+static __device__ __forceinline__ float vec_dot_q6_K_q8_1_nt(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+    return vec_dot_q6_K_q8_1_base<true>(vbq, bq8_1, kbx, iqs);
 }
 
 #define VDR_IQ2_XXS_Q8_1_MMVQ 2

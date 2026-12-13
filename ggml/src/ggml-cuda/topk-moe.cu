@@ -540,3 +540,147 @@ bool ggml_cuda_should_use_topk_moe(const ggml_tensor * gating_op,
 
     return true;
 }
+
+template <int n_experts = 256, int n_expert_used = 8>
+__launch_bounds__(2 * ggml_cuda_get_physical_warp_size(), 4)
+static __global__ void fused_moe_router_topk_256_f32(
+        const float * __restrict__ w_gate,
+        const float * __restrict__ cur,
+        float       * __restrict__ logits_scratch,
+        float       * __restrict__ weights,
+        int32_t     * __restrict__ ids,
+        int32_t     * __restrict__ counters,
+        const int n_embd4,
+        const int sw1_4,
+        const int scur1_4,
+        const int ids_stride,
+        const float clamp_val) {
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    const int lane = threadIdx.x;
+    const int row  = blockIdx.x * 2 + threadIdx.y;
+    const int t    = blockIdx.y;
+
+    const float4 * x4 = ((const float4 *) cur)    + (int64_t) t   * scur1_4;
+    const float4 * w0 = ((const float4 *) w_gate) + (int64_t) row * sw1_4;
+
+    float sum0 = 0.0f;
+    for (int k = lane; k < n_embd4; k += warp_size) {
+        const float4 xv = x4[k];
+        const float4 a0 = w0[k];
+        sum0 += a0.x * xv.x + a0.y * xv.y + a0.z * xv.z + a0.w * xv.w;
+    }
+
+    sum0 = warp_reduce_sum<warp_size>(sum0);
+    if (lane == 0) {
+        logits_scratch[t * n_experts + row] = sum0;
+    }
+
+    __syncthreads();
+    if (threadIdx.y != 0) {
+        return;
+    }
+
+    __threadfence();
+
+    int done = 0;
+    if (lane == 0) {
+        done = atomicAdd(&counters[t], 1);
+    }
+    done = ggml_cuda_shfl(done, 0, warp_size);
+
+    if (done != (n_experts / 2) - 1) {
+        return;
+    }
+
+    {
+        constexpr int experts_per_thread = calc_experts_per_thread(n_experts, warp_size);
+        float wt[experts_per_thread];
+        const float * lptr = logits_scratch + t * n_experts;
+#pragma unroll
+        for (int i = 0; i < experts_per_thread; ++i) {
+            const int idx = i * warp_size + lane;
+            wt[i] = lptr[idx];
+        }
+        softmax_warp_inplace<experts_per_thread, false>(wt, n_experts, lane);
+#pragma unroll
+        for (int i = 0; i < experts_per_thread; ++i) {
+            if (__isnanf(wt[i])) {
+                wt[i] = -FLT_MAX;
+            }
+        }
+
+        float wt_sum = 0.0f;
+        float out_w[n_expert_used];
+        int32_t out_id[n_expert_used];
+        for (int k = 0; k < n_expert_used; ++k) {
+            float max_val = -INFINITY;
+            int   max_idx = 0;
+#pragma unroll
+            for (int i = 0; i < experts_per_thread; ++i) {
+                if (wt[i] > max_val) {
+                    max_val = wt[i];
+                    max_idx = i * warp_size + lane;
+                }
+            }
+            float warp_max = max_val;
+#pragma unroll
+            for (int offset = warp_size / 2; offset > 0; offset >>= 1) {
+                warp_max = fmaxf(warp_max, ggml_cuda_shfl_xor(warp_max, offset, warp_size));
+            }
+            const auto mask = ggml_cuda_ballot(max_val == warp_max);
+            const int winner_lane = __ffs((unsigned int) mask) - 1;
+            const int winner_id   = ggml_cuda_shfl(max_idx, winner_lane, warp_size);
+
+            if (lane == winner_lane) {
+#pragma unroll
+                for (int i = 0; i < experts_per_thread; ++i) {
+                    if (i * warp_size + lane == winner_id) {
+                        wt[i] = -INFINITY;
+                    }
+                }
+            }
+            out_w[k]  = warp_max;
+            out_id[k] = winner_id;
+            wt_sum += warp_max;
+        }
+
+        const float inv_sum = 1.0f / fmaxf(wt_sum, clamp_val);
+        if (lane == 0) {
+            float   * wd  = weights + t * n_expert_used;
+            int32_t * idd = ids     + t * ids_stride;
+            for (int k = 0; k < n_expert_used; ++k) {
+                wd[k]  = out_w[k] * inv_sum;
+                idd[k] = out_id[k];
+            }
+            counters[t] = 0;
+        }
+    }
+}
+
+void ggml_cuda_op_moe_router_topk_256(ggml_backend_cuda_context & ctx,
+                                      const ggml_tensor *         w_gate,
+                                      const ggml_tensor *         cur,
+                                      ggml_tensor *               logits_scratch,
+                                      ggml_tensor *               weights,
+                                      ggml_tensor *               ids,
+                                      float                       clamp_val) {
+    const int nt = (int) cur->ne[1];
+    GGML_ASSERT(w_gate->ne[0] % 4 == 0 && w_gate->ne[1] == 256 && nt >= 1 && nt <= 8);
+    const int warp_size = ggml_cuda_info().devices[ctx.device].warp_size;
+    GGML_ASSERT(warp_size == 32);
+
+    const int n_embd4   = (int) (w_gate->ne[0] / 4);
+    const int sw1_4     = (int) (w_gate->nb[1] / (4 * sizeof(float)));
+    const int scur1_4   = (int) (cur->nb[1]    / (4 * sizeof(float)));
+    const int ids_stride = (int) (ids->nb[1] / sizeof(int32_t));
+
+    const dim3 grid_dims(128, nt, 1);
+    const dim3 block_dims(warp_size, 2, 1);
+    const ggml_cuda_kernel_launch_params launch_params(grid_dims, block_dims, 0, ctx.stream());
+    int32_t * counters = ctx.get_moe_router_counters();
+
+    ggml_cuda_kernel_launch(fused_moe_router_topk_256_f32<256, 8>, launch_params,
+        (const float *) w_gate->data, (const float *) cur->data,
+        (float *) logits_scratch->data, (float *) weights->data, (int32_t *) ids->data,
+        counters, n_embd4, sw1_4, scur1_4, ids_stride, clamp_val);
+}

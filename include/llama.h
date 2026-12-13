@@ -1221,6 +1221,8 @@ extern "C" {
     // Copy rows of the h_nextn device buffer to or from host memory, ordered after the last decode and its readers
     LLAMA_API bool llama_get_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, float * out);
     LLAMA_API bool llama_set_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, const float * data);
+    // Copy rows between h_nextn device buffers asynchronously on the destination device stream
+    LLAMA_API bool llama_copy_embeddings_nextn_rows(struct llama_context * dst_ctx, int64_t dst_row0, struct llama_context * src_ctx, int64_t src_row0, int64_t n_rows);
 
     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
     // Returns whether decode accepts batches with state rows.

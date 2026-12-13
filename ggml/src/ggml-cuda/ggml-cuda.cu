@@ -626,6 +626,30 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
         size_t look_ahead_size = (size_t) (1.05 * size);
         look_ahead_size = 256 * ((look_ahead_size + 255)/256);
         ggml_cuda_set_device(device);
+#ifdef _WIN32
+        // On Windows WDDM, hipMalloc silently spills to System RAM over PCIe instead of returning OOM.
+        // Flush stale smaller pooled buffers before allocating when physical VRAM is tight or unused pool > 512 MiB.
+        {
+            size_t cached_free = 0;
+            for (int i = 0; i < MAX_BUFFERS; ++i) {
+                if (buffer_pool[i].ptr != nullptr) {
+                    cached_free += buffer_pool[i].size;
+                }
+            }
+            if (cached_free > 0) {
+                size_t free_mem = 0, total_mem = 0;
+                if (cudaMemGetInfo(&free_mem, &total_mem) == cudaSuccess) {
+                    if (cached_free > (512ULL << 20) || free_mem < look_ahead_size + (512ULL << 20)) {
+                        CUDA_CHECK(cudaDeviceSynchronize());
+                        clear_pool();
+                        invalidate_cuda_graphs();
+                    }
+                } else {
+                    (void)cudaGetLastError();
+                }
+            }
+        }
+#endif
         cudaError_t err = ggml_cuda_device_malloc(&ptr, look_ahead_size, device);
         if (err == cudaErrorMemoryAllocation) {
             (void)cudaGetLastError();
@@ -880,7 +904,7 @@ ggml_backend_cuda_context::ggml_backend_cuda_context(int device) :
 }
 
 #ifdef USE_CUDA_GRAPH
-ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const void * first_node_ptr, int64_t time_now) {
+ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const ggml_cuda_graph_key & key, int64_t time_now) {
     // Give all cached graphs 10s to be reused after an idle period, without updating each graph.
     if (!cuda_graphs.empty() && time_now - last_graph_use_time >= 10'000'000) {
         next_graph_eviction_time = time_now + 10'000'000;
@@ -891,7 +915,7 @@ ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const void * first_node_
     if (time_now >= next_graph_eviction_time) {
         next_graph_eviction_time = time_now + 5'000'000;
         for (auto it = cuda_graphs.begin(); it != cuda_graphs.end(); ) {
-            if (it->first != first_node_ptr && time_now - it->second->last_used_time >= 10'000'000) {
+            if (!(it->first == key) && time_now - it->second->last_used_time >= 10'000'000) {
                 it = cuda_graphs.erase(it);
             } else {
                 ++it;
@@ -899,9 +923,19 @@ ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const void * first_node_
         }
     }
 
-    auto it = cuda_graphs.find(first_node_ptr);
+    auto it = cuda_graphs.find(key);
     if (it == cuda_graphs.end()) {
-        it = cuda_graphs.emplace(first_node_ptr, std::make_unique<ggml_cuda_graph>()).first;
+        constexpr size_t max_graph_slots = 16;
+        if (cuda_graphs.size() >= max_graph_slots) {
+            auto lru = cuda_graphs.begin();
+            for (auto cand = std::next(cuda_graphs.begin()); cand != cuda_graphs.end(); ++cand) {
+                if (cand->second->last_used_time < lru->second->last_used_time) {
+                    lru = cand;
+                }
+            }
+            cuda_graphs.erase(lru);
+        }
+        it = cuda_graphs.emplace(key, std::make_unique<ggml_cuda_graph>()).first;
     }
     it->second->last_used_time = time_now;
     return it->second.get();
@@ -1004,6 +1038,10 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
 
     if (copy_event != nullptr) {
         CUDA_CHECK(cudaEventDestroy(copy_event));
+    }
+    if (moe_router_counters != nullptr) {
+        CUDA_CHECK(cudaFree(moe_router_counters));
+        moe_router_counters = nullptr;
     }
     for (int i = 0; i < GGML_CUDA_MAX_DEVICES; ++i) {
         for (int j = 0; j < GGML_CUDA_MAX_STREAMS; ++j) {
@@ -3104,10 +3142,13 @@ static bool ggml_backend_cuda_cpy_tensor_async(ggml_backend_t backend_src, ggml_
     return true;
 }
 
+static void ggml_hip_prof_maybe_flush();
+
 static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *)backend->context;
 
     CUDA_CHECK(cudaStreamSynchronize(cuda_ctx->stream()));
+    ggml_hip_prof_maybe_flush();
 
     GGML_UNUSED(backend);
 }
@@ -3138,7 +3179,9 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
                 // ref: https://github.com/ggml-org/llama.cpp/pull/18958
                 use_cuda_graph = false;
                 if (ggml_cuda_graph_debug_enabled()) {
-                    GGML_LOG_DEBUG("%s: disabling CUDA graphs due to unsupported node type\n", __func__);
+                    GGML_LOG_DEBUG("%s: disabling CUDA graphs due to unsupported node %s (%s, src0=%s)\n",
+                        __func__, node->name, ggml_op_name(node->op),
+                        node->src[0] ? ggml_type_name(node->src[0]->type) : "none");
                 }
             }
         }
@@ -3151,14 +3194,60 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
     return use_cuda_graph;
 }
 
-static const void * ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
-    return cgraph->nodes[0];
+static int ggml_cuda_graph_token_bucket(int64_t n_tokens) {
+    if (n_tokens <= 1) {
+        return 1;
+    }
+    if (n_tokens <= 4) {
+        return (int) n_tokens;
+    }
+    if (n_tokens <= 8) {
+        return 8;
+    }
+    if (n_tokens <= 16) {
+        return 16;
+    }
+    return 0;
 }
 
-static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph) {
+static int64_t ggml_cuda_graph_infer_n_tokens(const ggml_cgraph * cgraph) {
+    if (!cgraph || cgraph->n_nodes <= 0) {
+        return 1;
+    }
+    int scanned = 0;
+    for (int i = 0; i < cgraph->n_nodes && scanned < 64; ++i) {
+        const ggml_tensor * node = cgraph->nodes[i];
+        if (!node || ggml_cuda_is_view_or_noop(node)) {
+            continue;
+        }
+        scanned++;
+        if (node->op == GGML_OP_GET_ROWS && node->src[1] && node->src[1]->type == GGML_TYPE_I32) {
+            return node->ne[1];
+        }
+        if (node->op == GGML_OP_MUL_MAT) {
+            return node->ne[1];
+        }
+        if (node->op == GGML_OP_MUL_MAT_ID) {
+            return node->ne[2];
+        }
+        if (node->op == GGML_OP_FLASH_ATTN_EXT && node->src[0]) {
+            return node->src[0]->ne[1];
+        }
+    }
+    return std::max<int64_t>(1, cgraph->nodes[0]->ne[1]);
+}
+
+static ggml_cuda_graph_key ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
+    if (!cgraph || cgraph->n_nodes <= 0) {
+        return {};
+    }
+    const int64_t n_tokens = ggml_cuda_graph_infer_n_tokens(cgraph);
+    return { cgraph->nodes[0], ggml_cuda_graph_token_bucket(n_tokens), cgraph->n_nodes };
+}
+
+static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const ggml_cuda_graph_key & graph_key) {
     bool res = false;
 
-    const void * graph_key = ggml_cuda_graph_get_key(cgraph);
     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
 
     if (cgraph->uid != 0 &&
@@ -3174,6 +3263,9 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
 
     // Check if the graph size has changed
     if ((int)graph->node_props.size() != cgraph->n_nodes) {
+        if (ggml_cuda_graph_debug_enabled()) {
+            GGML_LOG_DEBUG("%s: graph size changed (%zu -> %d)\n", __func__, graph->node_props.size(), cgraph->n_nodes);
+        }
         res = true;
         graph->node_props.resize(cgraph->n_nodes);
     }
@@ -3191,6 +3283,9 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
         }
 
         if (res || memcmp(&graph->node_props[i], &prop, sizeof(prop)) != 0) {
+            if (!res && ggml_cuda_graph_debug_enabled()) {
+                GGML_LOG_DEBUG("%s: node %d changed: %s (%s)\n", __func__, i, cgraph->nodes[i]->name, ggml_op_name(cgraph->nodes[i]->op));
+            }
             graph->node_props[i] = prop;
             res = true;
         }
@@ -3302,7 +3397,557 @@ static void ggml_cuda_graph_launch_chunk(ggml_backend_cuda_context * cuda_ctx, g
 }
 #endif // USE_CUDA_GRAPH
 
-static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, const void * graph_key) {
+#ifdef GGML_USE_HIP
+#define ggml_prof_event_t hipEvent_t
+#define ggml_prof_event_create(e) hipEventCreate(e)
+#define ggml_prof_event_record(e, s) hipEventRecord((e), (s))
+#define ggml_prof_event_sync(e) hipEventSynchronize(e)
+#define ggml_prof_event_elapsed(ms, a, b) hipEventElapsedTime((ms), (a), (b))
+#define ggml_prof_event_destroy(e) hipEventDestroy(e)
+#else
+#define ggml_prof_event_t cudaEvent_t
+#define ggml_prof_event_create(e) cudaEventCreate(e)
+#define ggml_prof_event_record(e, s) cudaEventRecord((e), (s))
+#define ggml_prof_event_sync(e) cudaEventSynchronize(e)
+#define ggml_prof_event_elapsed(ms, a, b) cudaEventElapsedTime((ms), (a), (b))
+#define ggml_prof_event_destroy(e) cudaEventDestroy(e)
+#endif
+
+struct ggml_hip_prof_sched_state {
+    int    armed_tg_idx;
+    int    active;
+    int    flush_now;
+    int    tg_token_idx;
+    int    prof_mode;       // 0 = all_ops, 1..9 = single category isolation
+    int    n_splits;
+    int    n_cpu_splits;
+    int    n_gpu_splits;
+    int    n_h2d_inputs;
+    double cpu_ms;
+    double h2d_ms;
+    double d2h_ms;
+    double sync_ms;
+    double token_wall_ms;
+    char   split_desc[512];
+};
+
+extern "C" {
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+ggml_hip_prof_sched_state * ggml_hip_prof_get_state(void);
+}
+
+struct ggml_hip_prof_rec {
+    ggml_prof_event_t ev_start;
+    ggml_prof_event_t ev_stop;
+    std::string category;
+    std::string key;
+    uint64_t q3k_mmi_bytes = 0;
+    uint64_t q3k_mmi_down_bytes = 0;
+    uint64_t q3k_mmi_gateup_bytes = 0;
+    uint64_t mmi_shared_bytes = 0;
+};
+
+static std::vector<ggml_hip_prof_rec> g_hip_prof_recs;
+static std::vector<ggml_prof_event_t> g_hip_ev_pool;
+static size_t g_hip_ev_pool_pos = 0;
+
+static void ggml_hip_ev_pool_ensure(size_t needed) {
+    while (g_hip_ev_pool.size() < needed) {
+        ggml_prof_event_t ev = nullptr;
+        (void) ggml_prof_event_create(&ev);
+        g_hip_ev_pool.push_back(ev);
+    }
+}
+
+static ggml_prof_event_t ggml_hip_ev_alloc() {
+    if (g_hip_ev_pool_pos < g_hip_ev_pool.size()) {
+        return g_hip_ev_pool[g_hip_ev_pool_pos++];
+    }
+    ggml_prof_event_t ev = nullptr;
+    (void) ggml_prof_event_create(&ev);
+    g_hip_ev_pool.push_back(ev);
+    g_hip_ev_pool_pos++;
+    return ev;
+}
+
+static bool ggml_hip_prof_mode_match(int mode, const std::string & cat) {
+    switch (mode) {
+        case 0: return true;
+        case 1: return cat == "MUL_MAT_ID (routed MoE)";
+        case 2: return cat == "MUL_MAT[dense_attn]";
+        case 3: return cat == "MUL_MAT[other]" || cat == "MUL_MAT[dense_or_other]";
+        case 4: return cat == "MUL_MAT[shared_exp]";
+        case 5: return cat == "MUL_MAT[lm_head]";
+        case 6: return cat == "GATED_DELTA_NET";
+        case 7: return cat == "FLASH_ATTN_EXT" || cat == "TOP_K / MOE_GATE";
+        case 8: return cat == "NORM / ROPE" || cat == "GET_ROWS";
+        case 9: return cat == "OTHER_GPU" || cat == "OTHER_GPU (SSM_CONV)" || cat == "MOE_WEIGHTED_REDUCE";
+        default: return false;
+    }
+}
+
+static const char * ggml_hip_prof_strip_blk(const char * name) {
+    if (!name || !name[0]) {
+        return "?";
+    }
+    if (strncmp(name, "blk.", 4) == 0) {
+        const char * p = name + 4;
+        while (*p >= '0' && *p <= '9') {
+            p++;
+        }
+        if (*p == '.' && p[1] != '\0') {
+            return p + 1;
+        }
+    }
+    return name;
+}
+
+static bool ggml_hip_prof_has_substr(const char * s, const char * sub) {
+    return s != nullptr && strstr(s, sub) != nullptr;
+}
+
+static ggml_hip_prof_rec ggml_hip_prof_classify(const ggml_cgraph * cgraph, int i, int nodes_to_skip) {
+    ggml_hip_prof_rec rec{};
+    const ggml_tensor * node = cgraph->nodes[i];
+    const ggml_tensor * last = cgraph->nodes[i + nodes_to_skip];
+    char buf[256];
+
+    auto add_mmi_bytes = [&](const ggml_tensor * mm, bool is_fused_gateup) {
+        if (!mm || mm->op != GGML_OP_MUL_MAT_ID || !mm->src[0]) {
+            return;
+        }
+        const ggml_tensor * w = mm->src[0];
+        const ggml_tensor * ids = mm->src[2];
+        const int64_t n_act = ids ? ids->ne[0] : mm->ne[1];
+        if (w->type == GGML_TYPE_Q3_K) {
+            const uint64_t bytes = (uint64_t) n_act * (uint64_t) ggml_row_size(w->type, w->ne[0]) * (uint64_t) w->ne[1];
+            rec.q3k_mmi_bytes += bytes;
+            if (is_fused_gateup) {
+                rec.q3k_mmi_gateup_bytes += bytes;
+            } else {
+                rec.q3k_mmi_down_bytes += bytes;
+            }
+        }
+    };
+
+    if (nodes_to_skip > 0) {
+        if (node->op == GGML_OP_MUL_MAT_ID) {
+            const ggml_tensor * w = node->src[0];
+            const ggml_tensor * ids = node->src[2];
+            int n_mmi = 0;
+            int n_shared = 0;
+            const ggml_tensor * sh_w = nullptr;
+            for (int k = i; k <= i + nodes_to_skip; k++) {
+                const ggml_tensor * nk = cgraph->nodes[k];
+                if (nk->op == GGML_OP_MUL_MAT_ID) {
+                    add_mmi_bytes(nk, true);
+                    n_mmi++;
+                } else if (nk->op == GGML_OP_MUL_MAT && nk->src[0]) {
+                    sh_w = nk->src[0];
+                    rec.mmi_shared_bytes += (uint64_t) ggml_row_size(sh_w->type, sh_w->ne[0]) * (uint64_t) sh_w->ne[1];
+                    n_shared++;
+                }
+            }
+            GGML_UNUSED(n_mmi);
+            rec.category = "MUL_MAT_ID (routed MoE)";
+            if (n_shared > 0) {
+                snprintf(buf, sizeof(buf), "MUL_MAT_ID+SHARED(g+u) | %s+sh(%s) | [%lldx%lldx%lld act=%lld]",
+                         w ? ggml_type_name(w->type) : "?",
+                         sh_w ? ggml_type_name(sh_w->type) : "?",
+                         w ? (long long) w->ne[0] : 0LL,
+                         w ? (long long) w->ne[1] : 0LL,
+                         w ? (long long) w->ne[2] : 0LL,
+                         ids ? (long long) ids->ne[0] : 0LL);
+            } else {
+                snprintf(buf, sizeof(buf), "MUL_MAT_ID(fused_%d) | %s | [%lldx%lldx%lld act=%lld]",
+                         nodes_to_skip + 1,
+                         w ? ggml_type_name(w->type) : "?",
+                         w ? (long long) w->ne[0] : 0LL,
+                         w ? (long long) w->ne[1] : 0LL,
+                         w ? (long long) w->ne[2] : 0LL,
+                         ids ? (long long) ids->ne[0] : 0LL);
+            }
+            rec.key = buf;
+            return rec;
+        }
+        bool has_gdn = false, has_rope = false, has_argsort = false, has_ssm_conv = false;
+        const ggml_tensor * gdn_tensor = nullptr;
+        for (int k = i; k <= i + nodes_to_skip; k++) {
+            const ggml_op opk = cgraph->nodes[k]->op;
+            if (opk == GGML_OP_GATED_DELTA_NET) { has_gdn = true; gdn_tensor = cgraph->nodes[k]; }
+            if (opk == GGML_OP_ROPE) { has_rope = true; }
+            if (opk == GGML_OP_ARGSORT) { has_argsort = true; }
+            if (opk == GGML_OP_SSM_CONV) { has_ssm_conv = true; }
+        }
+        if (has_gdn) {
+            rec.category = "GATED_DELTA_NET";
+            snprintf(buf, sizeof(buf), "GATED_DELTA_NET(%s) | %s | [%lldx%lldx%lldx%lld]",
+                     (node->op == GGML_OP_GATED_DELTA_NET) ? "fused_cache" : "fused_prologue",
+                     ggml_type_name(gdn_tensor->type),
+                     (long long) gdn_tensor->ne[0], (long long) gdn_tensor->ne[1],
+                     (long long) gdn_tensor->ne[2], (long long) gdn_tensor->ne[3]);
+            rec.key = buf;
+            return rec;
+        }
+        if (node->op == GGML_OP_MUL_MAT) {
+            const ggml_tensor * w = node->src[0];
+            const char * wname = w ? w->name : "";
+            const bool is_sh = ggml_hip_prof_has_substr(wname, "shexp") || ggml_hip_prof_has_substr(last->name, "shexp");
+            rec.category = is_sh ? "MUL_MAT[shared_exp]" : "MUL_MAT[dense_or_other]";
+            snprintf(buf, sizeof(buf), "%s(fused_%d) | %s | [%lldx%lld] (%s)",
+                     is_sh ? "MUL_MAT_SH" : "MUL_MAT",
+                     nodes_to_skip + 1,
+                     w ? ggml_type_name(w->type) : "?",
+                     w ? (long long) w->ne[0] : 0LL,
+                     w ? (long long) w->ne[1] : 0LL,
+                     ggml_hip_prof_strip_blk(wname));
+            rec.key = buf;
+            return rec;
+        }
+        if (has_argsort) {
+            rec.category = "TOP_K / MOE_GATE";
+            snprintf(buf, sizeof(buf), "TOPK_MOE(fused_%d) | %s | [%lldx%lld]",
+                     nodes_to_skip + 1, ggml_type_name(node->type),
+                     (long long) node->ne[0], (long long) node->ne[1]);
+            rec.key = buf;
+            return rec;
+        }
+        if (has_rope) {
+            rec.category = "NORM / ROPE";
+            snprintf(buf, sizeof(buf), "NORM+ROPE(fused_%d) | %s | [%lldx%lldx%lld]",
+                     nodes_to_skip + 1, ggml_type_name(node->type),
+                     (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2]);
+            rec.key = buf;
+            return rec;
+        }
+        if (node->op == GGML_OP_RMS_NORM || node->op == GGML_OP_NORM) {
+            rec.category = "NORM / ROPE";
+            snprintf(buf, sizeof(buf), "%s+%s(fused_%d) | %s | [%lldx%lld]",
+                     ggml_op_name(node->op), ggml_op_name(last->op), nodes_to_skip + 1,
+                     ggml_type_name(node->type), (long long) node->ne[0], (long long) node->ne[1]);
+            rec.key = buf;
+            return rec;
+        }
+        if (has_ssm_conv) {
+            rec.category = "OTHER_GPU (SSM_CONV)";
+            snprintf(buf, sizeof(buf), "SSM_CONV(fused_%d) | %s | [%lldx%lldx%lld]",
+                     nodes_to_skip + 1, ggml_type_name(last->type),
+                     (long long) last->ne[0], (long long) last->ne[1], (long long) last->ne[2]);
+            rec.key = buf;
+            return rec;
+        }
+        if (node->op == GGML_OP_MUL && ggml_hip_prof_has_substr(last->name, "ffn_moe")) {
+            rec.category = "MOE_WEIGHTED_REDUCE";
+            snprintf(buf, sizeof(buf), "MOE_REDUCE(fused_%d) | %s | [%lldx%lld]",
+                     nodes_to_skip + 1, ggml_type_name(last->type),
+                     (long long) last->ne[0], (long long) last->ne[1]);
+            rec.key = buf;
+            return rec;
+        }
+        rec.category = "OTHER_GPU";
+        snprintf(buf, sizeof(buf), "%s..%s(fused_%d) | %s | [%lldx%lld]",
+                 ggml_op_name(node->op), ggml_op_name(last->op), nodes_to_skip + 1,
+                 ggml_type_name(last->type), (long long) last->ne[0], (long long) last->ne[1]);
+        rec.key = buf;
+        return rec;
+    }
+
+    if (node->op == GGML_OP_MUL_MAT_ID) {
+        add_mmi_bytes(node, false);
+        const ggml_tensor * w = node->src[0];
+        const ggml_tensor * ids = node->src[2];
+        rec.category = "MUL_MAT_ID (routed MoE)";
+        snprintf(buf, sizeof(buf), "MUL_MAT_ID | %s | [%lldx%lldx%lld act=%lld] (%s)",
+                 w ? ggml_type_name(w->type) : "?",
+                 w ? (long long) w->ne[0] : 0LL,
+                 w ? (long long) w->ne[1] : 0LL,
+                 w ? (long long) w->ne[2] : 0LL,
+                 ids ? (long long) ids->ne[0] : 0LL,
+                 w ? ggml_hip_prof_strip_blk(w->name) : "?");
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_MUL_MAT) {
+        const ggml_tensor * w = node->src[0];
+        const char * wname = w ? w->name : "";
+        if (strcmp(node->name, "result_output") == 0 || strcmp(wname, "output.weight") == 0 || strcmp(wname, "token_embd.weight") == 0) {
+            rec.category = "MUL_MAT[lm_head]";
+            snprintf(buf, sizeof(buf), "MUL_MAT[lm_head] | %s | [%lldx%lld] (%s)",
+                     w ? ggml_type_name(w->type) : "?",
+                     w ? (long long) w->ne[0] : 0LL,
+                     w ? (long long) w->ne[1] : 0LL,
+                     wname);
+        } else if (ggml_hip_prof_has_substr(wname, "shexp") || ggml_hip_prof_has_substr(node->name, "shexp")) {
+            rec.category = "MUL_MAT[shared_exp]";
+            snprintf(buf, sizeof(buf), "MUL_MAT[shared] | %s | [%lldx%lld] (%s)",
+                     w ? ggml_type_name(w->type) : "?",
+                     w ? (long long) w->ne[0] : 0LL,
+                     w ? (long long) w->ne[1] : 0LL,
+                     ggml_hip_prof_strip_blk(wname));
+        } else if (ggml_hip_prof_has_substr(wname, "attn") || ggml_hip_prof_has_substr(wname, "wqkv") ||
+                   ggml_hip_prof_has_substr(wname, "ssm") || ggml_hip_prof_has_substr(wname, "indexer") ||
+                   ggml_hip_prof_has_substr(wname, "k_b") || ggml_hip_prof_has_substr(wname, "v_b")) {
+            rec.category = "MUL_MAT[dense_attn]";
+            snprintf(buf, sizeof(buf), "MUL_MAT[attn] | %s | [%lldx%lld] (%s)",
+                     w ? ggml_type_name(w->type) : "?",
+                     w ? (long long) w->ne[0] : 0LL,
+                     w ? (long long) w->ne[1] : 0LL,
+                     ggml_hip_prof_strip_blk(wname));
+        } else {
+            rec.category = "MUL_MAT[other]";
+            snprintf(buf, sizeof(buf), "MUL_MAT[other] | %s | [%lldx%lld] (%s)",
+                     w ? ggml_type_name(w->type) : "?",
+                     w ? (long long) w->ne[0] : 0LL,
+                     w ? (long long) w->ne[1] : 0LL,
+                     ggml_hip_prof_strip_blk(wname));
+        }
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_GATED_DELTA_NET) {
+        rec.category = "GATED_DELTA_NET";
+        snprintf(buf, sizeof(buf), "GATED_DELTA_NET | %s | [%lldx%lldx%lldx%lld]",
+                 ggml_type_name(node->type),
+                 (long long) node->ne[0], (long long) node->ne[1],
+                 (long long) node->ne[2], (long long) node->ne[3]);
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_FLASH_ATTN_EXT) {
+        const ggml_tensor * k = node->src[1];
+        const ggml_tensor * v = node->src[2];
+        rec.category = "FLASH_ATTN_EXT";
+        snprintf(buf, sizeof(buf), "FLASH_ATTN_EXT | K:%s V:%s | [dk=%lld dv=%lld H=%lld]",
+                 k ? ggml_type_name(k->type) : "?",
+                 v ? ggml_type_name(v->type) : "?",
+                 k ? (long long) k->ne[0] : (long long) node->ne[0],
+                 v ? (long long) v->ne[0] : (long long) node->ne[0],
+                 (long long) node->ne[1]);
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_TOP_K || node->op == GGML_OP_ARGSORT) {
+        const ggml_tensor * s0 = node->src[0];
+        rec.category = "TOP_K / MOE_GATE";
+        snprintf(buf, sizeof(buf), "%s | %s | [in=%lldx%lld -> out=%lld]",
+                 ggml_op_name(node->op),
+                 s0 ? ggml_type_name(s0->type) : ggml_type_name(node->type),
+                 s0 ? (long long) s0->ne[0] : 0LL,
+                 s0 ? (long long) s0->ne[1] : 0LL,
+                 (long long) node->ne[0]);
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_RMS_NORM || node->op == GGML_OP_NORM) {
+        rec.category = "NORM / ROPE";
+        snprintf(buf, sizeof(buf), "%s | %s | [%lldx%lld]",
+                 ggml_op_name(node->op), ggml_type_name(node->type),
+                 (long long) node->ne[0], (long long) node->ne[1]);
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_ROPE) {
+        rec.category = "NORM / ROPE";
+        snprintf(buf, sizeof(buf), "ROPE | %s | [%lldx%lldx%lld]",
+                 ggml_type_name(node->type),
+                 (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2]);
+        rec.key = buf;
+        return rec;
+    }
+    if (node->op == GGML_OP_GET_ROWS) {
+        const ggml_tensor * s0 = node->src[0];
+        rec.category = "GET_ROWS";
+        snprintf(buf, sizeof(buf), "GET_ROWS | %s | [%lldx%lldx%lld]",
+                 s0 ? ggml_type_name(s0->type) : ggml_type_name(node->type),
+                 (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2]);
+        rec.key = buf;
+        return rec;
+    }
+
+    rec.category = "OTHER_GPU";
+    snprintf(buf, sizeof(buf), "%s | %s | [%lldx%lldx%lld]",
+             ggml_op_name(node->op), ggml_type_name(node->type),
+             (long long) node->ne[0], (long long) node->ne[1], (long long) node->ne[2]);
+    rec.key = buf;
+    return rec;
+}
+
+static void ggml_hip_prof_maybe_flush() {
+    static const bool prof_enabled = ggml_cuda_env_flag("GGML_HIP_PROFILE_OPS");
+    if (!prof_enabled) {
+        return;
+    }
+    ggml_hip_prof_sched_state * st = ggml_hip_prof_get_state();
+    if (!st || !st->flush_now) {
+        return;
+    }
+    st->flush_now = 0;
+
+    if (!g_hip_prof_recs.empty()) {
+        (void) ggml_prof_event_sync(g_hip_prof_recs.back().ev_stop);
+    }
+
+    struct agg_t {
+        double ms = 0.0;
+        int calls = 0;
+        uint64_t q3k_bytes = 0;
+        uint64_t shared_bytes = 0;
+        std::string cat;
+    };
+    std::map<std::string, agg_t> by_key;
+    std::map<std::string, std::pair<double, int>> by_cat;
+
+    double total_gpu_ms = 0.0;
+    double q3k_mmi_ms = 0.0;
+    double q3k_mmi_down_ms = 0.0;
+    double q3k_mmi_gateup_ms = 0.0;
+    uint64_t q3k_mmi_bytes = 0;
+    uint64_t q3k_mmi_down_bytes = 0;
+    uint64_t q3k_mmi_gateup_bytes = 0;
+    uint64_t mmi_shared_bytes = 0;
+
+    for (auto & r : g_hip_prof_recs) {
+        float ms_f = 0.0f;
+        (void) ggml_prof_event_elapsed(&ms_f, r.ev_start, r.ev_stop);
+        const double ms = (double) ms_f;
+        total_gpu_ms += ms;
+
+        auto & k_ent = by_key[r.key];
+        k_ent.ms += ms;
+        k_ent.calls += 1;
+        k_ent.q3k_bytes += r.q3k_mmi_bytes;
+        k_ent.shared_bytes += r.mmi_shared_bytes;
+        k_ent.cat = r.category;
+
+        auto & c_ent = by_cat[r.category];
+        c_ent.first += ms;
+        c_ent.second += 1;
+
+        if (r.q3k_mmi_bytes > 0) {
+            q3k_mmi_ms += ms;
+            q3k_mmi_bytes += r.q3k_mmi_bytes;
+            mmi_shared_bytes += r.mmi_shared_bytes;
+            if (r.q3k_mmi_gateup_bytes > 0) {
+                q3k_mmi_gateup_ms += ms;
+                q3k_mmi_gateup_bytes += r.q3k_mmi_gateup_bytes;
+            }
+            if (r.q3k_mmi_down_bytes > 0) {
+                q3k_mmi_down_ms += ms;
+                q3k_mmi_down_bytes += r.q3k_mmi_down_bytes;
+            }
+        }
+    }
+    const size_t n_rec_ops = g_hip_prof_recs.size();
+    g_hip_prof_recs.clear();
+    g_hip_ev_pool_pos = 0;
+
+    if (st->prof_mode > 0) {
+        fprintf(stderr, "[HIP_PROF_ISOLATED] tg_token=#%d mode=%d ops=%zu synced_wall=%.3f ms gpu_ev_sum=%.3f ms cpu=%.3f h2d=%.3f\n",
+                st->tg_token_idx, st->prof_mode, n_rec_ops, st->token_wall_ms, total_gpu_ms, st->cpu_ms, st->h2d_ms);
+        for (const auto & c : by_cat) {
+            fprintf(stderr, "    cat %-28s : %7.3f ms | %d ops\n", c.first.c_str(), c.second.first, c.second.second);
+        }
+        std::vector<std::pair<std::string, agg_t>> keys(by_key.begin(), by_key.end());
+        std::sort(keys.begin(), keys.end(), [](const auto & a, const auto & b) { return a.second.ms > b.second.ms; });
+        for (size_t k = 0; k < std::min<size_t>(5, keys.size()); k++) {
+            fprintf(stderr, "      top%zu: %7.3f ms (%3dx) %s\n", k + 1, keys[k].second.ms, keys[k].second.calls, keys[k].first.c_str());
+        }
+        if (q3k_mmi_ms > 0.0) {
+            const double gbps_routed_only = ((double) q3k_mmi_bytes / 1e9) / (q3k_mmi_ms / 1e3);
+            const double gbps_with_shared = ((double) (q3k_mmi_bytes + mmi_shared_bytes) / 1e9) / (q3k_mmi_ms / 1e3);
+            const double gbps_gateup = q3k_mmi_gateup_ms > 0.0 ? ((double) q3k_mmi_gateup_bytes / 1e9) / (q3k_mmi_gateup_ms / 1e3) : 0.0;
+            const double gbps_down = q3k_mmi_down_ms > 0.0 ? ((double) q3k_mmi_down_bytes / 1e9) / (q3k_mmi_down_ms / 1e3) : 0.0;
+            fprintf(stderr, "    [ISOLATED MMI Q3_K] gateup=%.2f MB/%.3f ms (%.1f GB/s) | down=%.2f MB/%.3f ms (%.1f GB/s) | ALL=%.2f MB/%.3f ms => %.1f GB/s (incl sh=%.2f MB => %.1f GB/s)\n",
+                    (double) q3k_mmi_gateup_bytes / 1e6, q3k_mmi_gateup_ms, gbps_gateup,
+                    (double) q3k_mmi_down_bytes / 1e6, q3k_mmi_down_ms, gbps_down,
+                    (double) q3k_mmi_bytes / 1e6, q3k_mmi_ms, gbps_routed_only,
+                    (double) (q3k_mmi_bytes + mmi_shared_bytes) / 1e6, gbps_with_shared);
+        }
+        fflush(stderr);
+        return;
+    }
+
+    // Measure empty back-to-back hipEventRecord pair floor on idle stream
+    ggml_hip_ev_pool_ensure(40);
+    double empty_sum_ms = 0.0;
+    for (int e = 0; e < 20; e++) {
+        (void) ggml_prof_event_record(g_hip_ev_pool[2 * e], 0);
+        (void) ggml_prof_event_record(g_hip_ev_pool[2 * e + 1], 0);
+    }
+    (void) ggml_prof_event_sync(g_hip_ev_pool[39]);
+    for (int e = 0; e < 20; e++) {
+        float ms_e = 0.0f;
+        (void) ggml_prof_event_elapsed(&ms_e, g_hip_ev_pool[2 * e], g_hip_ev_pool[2 * e + 1]);
+        empty_sum_ms += ms_e;
+    }
+    fprintf(stderr, "\n[HIP_EVENT_FLOOR] 20 empty back-to-back event pairs avg = %.3f us/pair\n", (empty_sum_ms * 1000.0) / 20.0);
+
+    if (st->cpu_ms > 0.0) {
+        by_key["CPU_SPLITS (host compute)"] = { st->cpu_ms, st->n_cpu_splits, 0, 0, "CPU_SPLITS" };
+        by_cat["CPU_SPLITS"] = { st->cpu_ms, st->n_cpu_splits };
+    }
+    if (st->h2d_ms > 0.0) {
+        by_key["H2D_COPIES (sched copy_input to GPU)"] = { st->h2d_ms, st->n_h2d_inputs, 0, 0, "H2D_COPIES" };
+        by_cat["H2D_COPIES"] = { st->h2d_ms, st->n_h2d_inputs };
+    }
+    if (st->d2h_ms > 0.0) {
+        by_key["D2H_PREFETCH (sched copy/prefetch to CPU)"] = { st->d2h_ms, st->n_cpu_splits, 0, 0, "D2H_COPIES" };
+        by_cat["D2H_COPIES"] = { st->d2h_ms, st->n_cpu_splits };
+    }
+    if (st->sync_ms > 0.0) {
+        by_key["INTER_SPLIT_SYNC"] = { st->sync_ms, st->n_splits, 0, 0, "INTER_SPLIT_SYNC" };
+        by_cat["INTER_SPLIT_SYNC"] = { st->sync_ms, st->n_splits };
+    }
+
+    const double accounted_ms = total_gpu_ms + st->cpu_ms + st->h2d_ms + st->d2h_ms + st->sync_ms;
+    const double denom_ms = (st->token_wall_ms > 0.0) ? st->token_wall_ms : accounted_ms;
+    const double unacct_ms = st->token_wall_ms - accounted_ms;
+
+    fprintf(stderr, "\n==================== GGML_HIP_PROFILE_OPS (tg_token #%d) ====================\n", st->tg_token_idx);
+    fprintf(stderr, "n_splits=%d (gpu=%d, cpu=%d) | synced_token_wall=%.3f ms | gpu_events_sum=%.3f ms | cpu=%.3f ms | h2d=%.3f ms (inputs=%d) | d2h=%.3f ms | sync=%.3f ms | host_launch_gap=%.3f ms\n",
+            st->n_splits, st->n_gpu_splits, st->n_cpu_splits, st->token_wall_ms,
+            total_gpu_ms, st->cpu_ms, st->h2d_ms, st->n_h2d_inputs, st->d2h_ms, st->sync_ms, unacct_ms);
+    fprintf(stderr, "splits: %s\n", st->split_desc);
+
+    std::vector<std::pair<std::string, std::pair<double, int>>> cats(by_cat.begin(), by_cat.end());
+    std::sort(cats.begin(), cats.end(), [](const auto & a, const auto & b) { return a.second.first > b.second.first; });
+    fprintf(stderr, "\n--- Category Summary (%% of synced token wall %.3f ms) ---\n", denom_ms);
+    for (const auto & c : cats) {
+        fprintf(stderr, "  %-28s : %7.3f ms (%5.1f%%) | %d ops\n",
+                c.first.c_str(), c.second.first, 100.0 * c.second.first / denom_ms, c.second.second);
+    }
+
+    std::vector<std::pair<std::string, agg_t>> keys(by_key.begin(), by_key.end());
+    std::sort(keys.begin(), keys.end(), [](const auto & a, const auto & b) { return a.second.ms > b.second.ms; });
+    fprintf(stderr, "\n--- Top-10 Consumers (%% of synced token wall %.3f ms) ---\n", denom_ms);
+    const size_t top_n = std::min<size_t>(10, keys.size());
+    for (size_t k = 0; k < top_n; k++) {
+        fprintf(stderr, "  #%2zu  %7.3f ms (%5.1f%%) | %3dx | %s\n",
+                k + 1, keys[k].second.ms, 100.0 * keys[k].second.ms / denom_ms,
+                keys[k].second.calls, keys[k].first.c_str());
+    }
+
+    if (q3k_mmi_ms > 0.0) {
+        const double gbps_routed_only = ((double) q3k_mmi_bytes / 1e9) / (q3k_mmi_ms / 1e3);
+        const double gbps_with_shared = ((double) (q3k_mmi_bytes + mmi_shared_bytes) / 1e9) / (q3k_mmi_ms / 1e3);
+        const double gbps_gateup = q3k_mmi_gateup_ms > 0.0 ? ((double) q3k_mmi_gateup_bytes / 1e9) / (q3k_mmi_gateup_ms / 1e3) : 0.0;
+        const double gbps_down = q3k_mmi_down_ms > 0.0 ? ((double) q3k_mmi_down_bytes / 1e9) / (q3k_mmi_down_ms / 1e3) : 0.0;
+        fprintf(stderr, "\n--- MUL_MAT_ID (Q3_K) Effective Bandwidth ---\n");
+        fprintf(stderr, "  gate+up(+fused) : %.2f MB in %.3f ms => %.1f GB/s (incl fused shared +%.2f MB)\n",
+                (double) q3k_mmi_gateup_bytes / 1e6, q3k_mmi_gateup_ms, gbps_gateup, (double) mmi_shared_bytes / 1e6);
+        fprintf(stderr, "  down (unfused)  : %.2f MB in %.3f ms => %.1f GB/s\n",
+                (double) q3k_mmi_down_bytes / 1e6, q3k_mmi_down_ms, gbps_down);
+        fprintf(stderr, "  ALL Q3_K MMI    : %.2f MB (routed) in %.3f ms => %.1f GB/s routed-only | %.1f GB/s incl fused shared (%.2f MB total)\n",
+                (double) q3k_mmi_bytes / 1e6, q3k_mmi_ms, gbps_routed_only, gbps_with_shared,
+                (double) (q3k_mmi_bytes + mmi_shared_bytes) / 1e6);
+    }
+    fprintf(stderr, "========================================================================\n\n");
+    fflush(stderr);
+}
+
+static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, const ggml_cuda_graph_key & graph_key) {
     bool graph_evaluated_or_captured = false;
 
     // flag used to determine whether it is an integrated_gpu
@@ -3458,9 +4103,63 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     continue;
                 }
 
+                static const bool hip_prof_enabled = ggml_cuda_env_flag("GGML_HIP_PROFILE_OPS");
+                const ggml_hip_prof_sched_state * prof_st_ptr = hip_prof_enabled ? ggml_hip_prof_get_state() : nullptr;
+                const bool prof_active_now = prof_st_ptr && prof_st_ptr->active && !use_cuda_graph;
+
+                ggml_prof_event_t ev_start = nullptr;
+                ggml_prof_event_t ev_stop = nullptr;
+                bool want_ev = false;
+                if (prof_active_now) {
+                    ggml_hip_ev_pool_ensure(4096);
+                    want_ev = (prof_st_ptr->prof_mode == 0);
+                    if (!want_ev) {
+                        // check only single op or fusion candidate without launching yet: match on node role/type
+                        const ggml_op op0 = node->op;
+                        const ggml_op op1 = (i + 1 < cgraph->n_nodes) ? cgraph->nodes[i + 1]->op : GGML_OP_NONE;
+                        if (prof_st_ptr->prof_mode == 1 && op0 == GGML_OP_MUL_MAT_ID) { want_ev = true; }
+                        else if (prof_st_ptr->prof_mode == 6 && (op0 == GGML_OP_GATED_DELTA_NET || (op0 == GGML_OP_RMS_NORM && op1 == GGML_OP_SCALE))) { want_ev = true; }
+                        else if (prof_st_ptr->prof_mode == 7) {
+                            want_ev = (op0 == GGML_OP_FLASH_ATTN_EXT || op0 == GGML_OP_TOP_K || op0 == GGML_OP_ARGSORT);
+                            if (!want_ev && (op0 == GGML_OP_UNARY || op0 == GGML_OP_SOFT_MAX)) {
+                                for (int k = 1; k <= 12 && i + k < cgraph->n_nodes; k++) {
+                                    if (cgraph->nodes[i + k]->op == GGML_OP_ARGSORT) { want_ev = true; break; }
+                                }
+                            }
+                        }
+                        else if (prof_st_ptr->prof_mode >= 2 && prof_st_ptr->prof_mode <= 5 && op0 == GGML_OP_MUL_MAT) {
+                            ggml_hip_prof_rec pre = ggml_hip_prof_classify(cgraph, i, 0);
+                            want_ev = ggml_hip_prof_mode_match(prof_st_ptr->prof_mode, pre.category);
+                        }
+                        else if (prof_st_ptr->prof_mode == 8 && (op0 == GGML_OP_ROPE || op0 == GGML_OP_GET_ROWS || ((op0 == GGML_OP_RMS_NORM || op0 == GGML_OP_NORM) && op1 != GGML_OP_SCALE))) { want_ev = true; }
+                        else if (prof_st_ptr->prof_mode == 9) {
+                            const bool in_1_to_8 = (op0 == GGML_OP_MUL_MAT_ID || op0 == GGML_OP_MUL_MAT || op0 == GGML_OP_GATED_DELTA_NET ||
+                                op0 == GGML_OP_FLASH_ATTN_EXT || op0 == GGML_OP_TOP_K || op0 == GGML_OP_ARGSORT ||
+                                op0 == GGML_OP_RMS_NORM || op0 == GGML_OP_NORM || op0 == GGML_OP_ROPE || op0 == GGML_OP_GET_ROWS);
+                            want_ev = !in_1_to_8;
+                        }
+                    }
+                    if (want_ev) {
+                        ev_start = ggml_hip_ev_alloc();
+                        ev_stop = ggml_hip_ev_alloc();
+                        (void) ggml_prof_event_record(ev_start, cuda_ctx->stream());
+                    }
+                }
+
                 int nodes_to_skip = ggml_cuda_fusion_disabled() ? 0 : ggml_cuda_try_fuse(cuda_ctx, cgraph, i);
 
                 if (nodes_to_skip != 0) {
+                    if (want_ev) {
+                        (void) ggml_prof_event_record(ev_stop, cuda_ctx->stream());
+                        ggml_hip_prof_rec rec = ggml_hip_prof_classify(cgraph, i, nodes_to_skip);
+                        if (ggml_hip_prof_mode_match(prof_st_ptr->prof_mode, rec.category)) {
+                            rec.ev_start = ev_start;
+                            rec.ev_stop = ev_stop;
+                            g_hip_prof_recs.push_back(std::move(rec));
+                        } else {
+                            g_hip_ev_pool_pos -= 2;
+                        }
+                    }
 #ifdef GGML_CUDA_DEBUG
                     const int last_fused = i + nodes_to_skip;
                     GGML_LOG_INFO("nodes_fused: %d, first: %s (%s), last: %s (%s)\n",
@@ -3492,6 +4191,18 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     GGML_LOG_ERROR("%s: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
                 }
                 GGML_ASSERT(ok);
+
+                if (want_ev) {
+                    (void) ggml_prof_event_record(ev_stop, cuda_ctx->stream());
+                    ggml_hip_prof_rec rec = ggml_hip_prof_classify(cgraph, i, 0);
+                    if (ggml_hip_prof_mode_match(prof_st_ptr->prof_mode, rec.category)) {
+                        rec.ev_start = ev_start;
+                        rec.ev_stop = ev_stop;
+                        g_hip_prof_recs.push_back(std::move(rec));
+                    } else {
+                        g_hip_ev_pool_pos -= 2;
+                    }
+                }
 
                 if (!is_concurrent_event_active) {
                     try_launch_concurrent_event(node);
@@ -3532,7 +4243,12 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 }
 
 #ifdef USE_CUDA_GRAPH
-static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, const void * graph_key) {
+static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, const ggml_cuda_graph_key & graph_key) {
+    static const bool disable_graphs = ggml_cuda_env_flag("GGML_HIP_PROFILE_OPS");
+    if (disable_graphs) {
+        return false;
+    }
+
     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
 
     if (graph->instances.empty()) {
@@ -3540,7 +4256,11 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
             if (!graph->disable_due_to_gpu_arch && ggml_cuda_graph_debug_enabled()) {
                 GGML_LOG_DEBUG("%s: disabling CUDA graphs due to GPU architecture\n", __func__);
             }
-            graph->disable_due_to_gpu_arch = true;
+            for (auto & [k, entry] : cuda_ctx->cuda_graphs) {
+                if (k.first_node_ptr == graph_key.first_node_ptr && entry) {
+                    entry->disable_due_to_gpu_arch = true;
+                }
+            }
         }
     }
 
@@ -3555,20 +4275,20 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
 
     bool use_cuda_graph             = false;
     bool cuda_graph_update_required = false;
-    const void * graph_key = nullptr;
+    ggml_cuda_graph_key graph_key = {};
 
 #ifdef USE_CUDA_GRAPH
     graph_key = ggml_cuda_graph_get_key(cgraph);
 
-    ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
+    const bool graphs_enabled = ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
 
     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
-    if (graph->is_enabled()) {
+    if (graphs_enabled && graph->is_enabled()) {
         // graph->uid is set only for a compatible graph (see ggml_cuda_graph_update_required), so a reused graph needs no new check
         const bool graph_reused     = cgraph->uid != 0 && cgraph->uid == graph->uid;
         const bool graph_compatible = graph_reused || ggml_cuda_graph_check_compability(cgraph);
         if (graph_compatible) {
-            const bool properties_changed = ggml_cuda_graph_update_required(cuda_ctx, cgraph);
+            const bool properties_changed = ggml_cuda_graph_update_required(cuda_ctx, cgraph, graph_key);
 
             if (!graph->warmup_complete) {
                 // Warmup: need at least 2 calls with no property change on the 2nd call
@@ -3595,6 +4315,11 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
                 }
             }
         }
+    }
+    if (ggml_cuda_graph_debug_enabled()) {
+        const char * mode = use_cuda_graph ? (cuda_graph_update_required ? "capturing" : "replaying") : "direct fallback";
+        GGML_LOG_DEBUG("%s: %s (bucket=%d n_nodes=%d slots=%zu)\n",
+                       __func__, mode, graph_key.token_bucket, graph_key.n_nodes, cuda_ctx->cuda_graphs.size());
     }
 #endif // USE_CUDA_GRAPH
 
@@ -3648,7 +4373,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
     }
 
 #ifdef USE_CUDA_GRAPH
-    const void * graph_key = ggml_cuda_graph_get_key(cgraph);
+    const ggml_cuda_graph_key graph_key = ggml_cuda_graph_get_key(cgraph);
     const bool use_cuda_graph = ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
 #else
     const bool use_cuda_graph = false;

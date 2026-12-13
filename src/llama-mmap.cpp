@@ -9,6 +9,11 @@
 #include <stdexcept>
 #include <cerrno>
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 #ifdef __has_include
     #if __has_include(<unistd.h>)
@@ -904,14 +909,30 @@ struct llama_mmap::impl {
     size_t size;
 };
 
+static std::atomic<int> g_active_mmaps{0};
+
 llama_mmap::llama_mmap(struct llama_file * file, size_t prefetch, bool numa,
-        const ranges & lazy_ranges) : pimpl(std::make_unique<impl>(file, prefetch, numa, lazy_ranges)) {}
-llama_mmap::~llama_mmap() = default;
+        const ranges & lazy_ranges) : pimpl(std::make_unique<impl>(file, prefetch, numa, lazy_ranges)) {
+    g_active_mmaps.fetch_add(1, std::memory_order_relaxed);
+}
+
+static void llama_prefetch_shutdown();
+
+llama_mmap::~llama_mmap() {
+    llama_prefetch_wait();
+    pimpl.reset();
+    if (g_active_mmaps.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        llama_prefetch_shutdown();
+    }
+}
 
 size_t llama_mmap::size() const { return pimpl->size; }
 void * llama_mmap::addr() const { return pimpl->addr; }
 
-void llama_mmap::unmap_fragment(size_t first, size_t last) { pimpl->unmap_fragment(first, last); }
+void llama_mmap::unmap_fragment(size_t first, size_t last) {
+    llama_prefetch_wait();
+    pimpl->unmap_fragment(first, last);
+}
 
 #if defined(_POSIX_MEMLOCK_RANGE) || defined(_WIN32)
 const bool llama_mmap::SUPPORTED  = true;
@@ -1137,4 +1158,115 @@ void llama_prefetch(llama_memory_ranges mr) {
 #else
     GGML_UNUSED(mr);
 #endif
+}
+
+namespace {
+
+class llama_async_prefetcher {
+public:
+    ~llama_async_prefetcher() {
+        // Avoid joining a std::thread during Windows DLL_PROCESS_DETACH loader lock.
+#ifdef _WIN32
+        {
+            std::lock_guard<std::mutex> lock(mtx_);
+            stop_ = true;
+            queue_.clear();
+        }
+        cv_work_.notify_all();
+        if (worker_.joinable()) {
+            worker_.detach();
+        }
+#else
+        shutdown();
+#endif
+    }
+
+    void enqueue(llama_memory_ranges mr) {
+        if (mr.empty()) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(mtx_);
+        if (!worker_.joinable()) {
+            stop_ = false;
+            worker_ = std::thread(&llama_async_prefetcher::run, this);
+        }
+        // Keep only the most recent pending batch if the worker is behind.
+        if (queue_.size() >= 2) {
+            queue_.pop_front();
+        }
+        queue_.push_back(std::move(mr));
+        cv_work_.notify_one();
+    }
+
+    void wait() {
+        std::unique_lock<std::mutex> lock(mtx_);
+        cv_done_.wait(lock, [this] { return queue_.empty() && !active_; });
+    }
+
+    void shutdown() {
+        std::thread to_join;
+        {
+            std::lock_guard<std::mutex> lock(mtx_);
+            if (!worker_.joinable()) {
+                return;
+            }
+            stop_ = true;
+            queue_.clear();
+            to_join = std::move(worker_);
+        }
+        cv_work_.notify_all();
+        to_join.join();
+    }
+
+private:
+    void run() {
+        while (true) {
+            llama_memory_ranges batch;
+            {
+                std::unique_lock<std::mutex> lock(mtx_);
+                cv_work_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+                if (stop_ && queue_.empty()) {
+                    return;
+                }
+                batch = std::move(queue_.front());
+                queue_.pop_front();
+                active_ = true;
+            }
+
+            llama_prefetch(std::move(batch));
+
+            {
+                std::lock_guard<std::mutex> lock(mtx_);
+                active_ = false;
+            }
+            cv_done_.notify_all();
+        }
+    }
+
+    std::mutex mtx_;
+    std::condition_variable cv_work_;
+    std::condition_variable cv_done_;
+    std::deque<llama_memory_ranges> queue_;
+    std::thread worker_;
+    bool active_ = false;
+    bool stop_   = false;
+};
+
+llama_async_prefetcher & get_async_prefetcher() {
+    static llama_async_prefetcher instance;
+    return instance;
+}
+
+} // namespace
+
+void llama_prefetch_async(llama_memory_ranges mr) {
+    get_async_prefetcher().enqueue(std::move(mr));
+}
+
+void llama_prefetch_wait() {
+    get_async_prefetcher().wait();
+}
+
+static void llama_prefetch_shutdown() {
+    get_async_prefetcher().shutdown();
 }

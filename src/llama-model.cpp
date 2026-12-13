@@ -1961,8 +1961,16 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     };
 
     // assign the input layer
-    // there is very little benefit to offloading the input layer, so always keep it on the CPU
-    pimpl->dev_input = { cpu_dev, &pimpl->cpu_buft_list };
+    // standalone MTP draft models have no trunk layers and a small tok_embd; offloading eliminates a CPU->GPU split
+    const bool has_trunk = hparams.n_layer() == 0 ||
+                           ml.get_weight("blk.0.attn_norm.weight") != nullptr ||
+                           ml.get_weight("blk.0.attn_q.weight") != nullptr;
+    if (hparams.n_layer_nextn > 0 && act_gpu_layers > 0 && (!has_trunk || n_layer_all <= 4)) {
+        pimpl->dev_input = get_layer_buft_list(n_layer_all);
+    } else {
+        // there is very little benefit to offloading the input layer, so always keep it on the CPU
+        pimpl->dev_input = { cpu_dev, &pimpl->cpu_buft_list };
+    }
 
     // assign the repeating layers to the devices according to the splits
     pimpl->dev_layer.resize(n_layer_all);

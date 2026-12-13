@@ -89,3 +89,5 @@ using llama_memory_ranges = std::vector<llama_memory_range>;
 
 // Prefetch the host pages covering these memory ranges.
 void llama_prefetch(llama_memory_ranges mr);
+void llama_prefetch_async(llama_memory_ranges mr);
+void llama_prefetch_wait();

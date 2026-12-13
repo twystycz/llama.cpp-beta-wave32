@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -54,8 +55,8 @@ llama_memory_recurrent::llama_memory_recurrent(
         auto it = ctx_map.find(buft);
         if (it == ctx_map.end()) {
             ggml_init_params params = {
-                // r and s per layer, plus the separate PLE conv row where the model has one
-                /*.mem_size   =*/ size_t((hparams.ple_conv_state() > 0 ? 6u : 5u)*n_layer*ggml_tensor_overhead()),
+                // r, s, and 4 KB stride pad per layer, plus replay states and optional PLE conv row
+                /*.mem_size   =*/ size_t((hparams.ple_conv_state() > 0 ? 7u : 6u)*n_layer*ggml_tensor_overhead()),
                 /*.mem_buffer =*/ NULL,
                 /*.no_alloc   =*/ true,
             };
@@ -117,6 +118,15 @@ llama_memory_recurrent::llama_memory_recurrent(
         ggml_format_name(s, "cache_s_l%d", i);
         r_l[i] = r;
         s_l[i] = s;
+        static const bool no_state_pad = [] {
+            const char * env = std::getenv("GGML_HIP_NO_STATE_PAD");
+            return env != nullptr && std::atoi(env) != 0;
+        }();
+        if (!no_state_pad && ggml_nbytes(s) >= 65536) {
+            // +4 KB (16-byte aligned) pad between layers staggers recurrent state addresses across cache slices
+            ggml_tensor * s_pad = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 4096 / sizeof(float));
+            ggml_format_name(s_pad, "cache_s_pad_l%d", i);
+        }
 
         if (this->rs_replay) {
             // k [S_k, H_k, n_pend], v [S_v, H_v, n_pend], gb [g0, H_v, 2*n_pend]: separate rows, so that a split by heads

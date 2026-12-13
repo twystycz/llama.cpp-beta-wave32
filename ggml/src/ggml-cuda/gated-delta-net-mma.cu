@@ -2,6 +2,8 @@
 #include "mma.cuh"
 
 #include <climits>
+#include <cstdint>
+#include <cstring>
 #include <mutex>
 
 namespace ggml_cuda_gated_delta_net_mma {
@@ -10,7 +12,7 @@ using bf16      = nv_bfloat16;
 
 template <int R, int C> struct matrix {
 #ifdef GGML_USE_HIP
-    static constexpr int alloc = C + 4;
+    static constexpr int alloc = C + 8;
 #else
     static constexpr int alloc = C;
 #endif // GGML_USE_HIP
@@ -52,7 +54,11 @@ template <int C, int V> struct alignas(128) shared {
     matrix<C, V> delta;
 
     union {
+#ifdef GGML_USE_HIP
+        matrix<V, D> state;
+#else
         matrix<D, V> state;
+#endif // GGML_USE_HIP
         matrix<C, V> solved;
     } scratch;
 
@@ -78,31 +84,35 @@ __device__ __forceinline__ tile_t load(const matrix<R, C> & m, int row, int col,
     tile_t       t;
     const bf16 * data = low ? m.lo : m.hi;
 #ifdef GGML_USE_HIP
-#ifdef AMD_MFMA_AVAILABLE
     if constexpr (!TRANS) {
+#if defined(AMD_WMMA_AVAILABLE) && defined(RDNA3)
+        if constexpr (tile_t::ne % 4 == 0) {
 #pragma unroll
-        for (int i = 0; i < tile_t::ne; ++i) {
-            const int r = row + tile_t::get_i(i), c = col + 2 * tile_t::get_j(i);
-            ggml_cuda_memcpy_1<4>(t.x + i, data + m.index(r, c));
+            for (int i = 0; i < tile_t::ne; i += 4) {
+                const int r = row + tile_t::get_i(i), c = col + 2 * tile_t::get_j(i);
+                ggml_cuda_memcpy_1<16>(t.x + i, data + m.index(r, c));
+            }
+        } else
+#endif
+        {
+#pragma unroll
+            for (int i = 0; i < tile_t::ne; ++i) {
+                const int r = row + tile_t::get_i(i), c = col + 2 * tile_t::get_j(i);
+                ggml_cuda_memcpy_1<4>(t.x + i, data + m.index(r, c));
+            }
         }
     } else {
 #pragma unroll
         for (int i = 0; i < tile_t::ne; ++i) {
-            const int  r = row + tile_t::get_i(i), c = col + 2 * tile_t::get_j(i);
-            const bf16 x = data[m.index(c, r)];
-            const bf16 y = data[m.index(c + 1, r)];
-            t.x[i]       = __float22bfloat162_rn(make_float2(__bfloat162float(x), __bfloat162float(y)));
+            const int r = row + tile_t::get_i(i), c = col + 2 * tile_t::get_j(i);
+            uint16_t lo16;
+            uint16_t hi16;
+            memcpy(&lo16, data + m.index(c,     r), sizeof(uint16_t));
+            memcpy(&hi16, data + m.index(c + 1, r), sizeof(uint16_t));
+            const uint32_t packed = uint32_t(lo16) | (uint32_t(hi16) << 16);
+            memcpy(t.x + i, &packed, sizeof(uint32_t));
         }
     }
-#else
-#pragma unroll
-    for (int i = 0; i < tile_t::ne; ++i) {
-        const int  r = row + tile_t::get_i(i), c = col + 2 * tile_t::get_j(i);
-        const bf16 x = data[TRANS ? m.index(c, r) : m.index(r, c)];
-        const bf16 y = data[TRANS ? m.index(c + 1, r) : m.index(r, c + 1)];
-        t.x[i]       = __float22bfloat162_rn(make_float2(__bfloat162float(x), __bfloat162float(y)));
-    }
-#endif // AMD_MFMA_AVAILABLE
 #else
     const auto * packed = reinterpret_cast<const nv_bfloat162 *>(data);
     if constexpr (TRANS) {
@@ -117,7 +127,11 @@ __device__ __forceinline__ tile_t load(const matrix<R, C> & m, int row, int col,
 // B is addressed as B-transpose. Preserve both BF16 first-order residual terms.
 template <int K, bool TA = false, bool TB = false, int AR, int AC, int BR, int BC>
 __device__ __forceinline__ void product(acc & c, const matrix<AR, AC> & a, const matrix<BR, BC> & b, int row, int col) {
+#ifdef GGML_USE_HIP
+#pragma unroll 1
+#else
 #pragma unroll
+#endif
     for (int k = 0; k < K; k += 16) {
         const auto ah = load<a_tile, TA>(a, row, k, false);
         const auto al = load<a_tile, TA>(a, row, k, true);
@@ -141,6 +155,15 @@ template <int R, int C> __device__ __forceinline__ void store(matrix<R, C> & m, 
     }
 #endif // GGML_USE_HIP
 }
+
+#ifdef GGML_USE_HIP
+template <int R, int C> __device__ __forceinline__ void store_trans(matrix<R, C> & m, const acc & x, int r, int c) {
+#pragma unroll
+    for (int i = 0; i < acc::ne; ++i) {
+        m.store(c + acc::get_j(i), r + acc::get_i(i), x.x[i]);
+    }
+}
+#endif // GGML_USE_HIP
 #endif // defined(AMPERE_MMA_AVAILABLE) || (defined(AMD_WMMA_AVAILABLE) && defined(RDNA3)) || defined(AMD_MFMA_AVAILABLE)
 
 // Each block owns V independent value columns and advances by C tokens.
@@ -251,7 +274,11 @@ static __global__ __launch_bounds__(256, BLOCKS) void gdn_single(ggml_cuda_gdn_m
 #pragma unroll
         for (int j = 0; j < PER_WARP; ++j) {
             const int ti = warp + j * warps;
+#ifdef GGML_USE_HIP
+            store_trans(s.scratch.state, state[j], (ti / (V / N)) * 16, (ti % (V / N)) * N);
+#else
             store(s.scratch.state, state[j], (ti / (V / N)) * 16, (ti % (V / N)) * N);
+#endif // GGML_USE_HIP
         }
         __syncthreads();
         if constexpr (PREFETCH) {
@@ -274,8 +301,13 @@ static __global__ __launch_bounds__(256, BLOCKS) void gdn_single(ggml_cuda_gdn_m
                 const int c = (ti % (V / N)) * N;
                 acc qs;
                 acc ks;
+#ifdef GGML_USE_HIP
+                product<D, false, false>(qs, s.q, s.scratch.state, r, c);
+                product<D, false, false>(ks, s.k, s.scratch.state, r, c);
+#else
                 product<D, false, true>(qs, s.q, s.scratch.state, r, c);
                 product<D, false, true>(ks, s.k, s.scratch.state, r, c);
+#endif // GGML_USE_HIP
 #pragma unroll
                 for (int i = 0; i < acc::ne; ++i) {
                     const int t = r + acc::get_i(i);
@@ -413,9 +445,16 @@ static bool init(int device) {
     static bool           available[GGML_CUDA_MAX_DEVICES] = {};
     std::call_once(once[device], [device] {
         ggml_cuda_set_device(device);
-        if (sizeof(shared<C, V>) > ggml_cuda_info().devices[device].smpbo) {
+        const auto & dev_info = ggml_cuda_info().devices[device];
+        if (sizeof(shared<C, V>) > dev_info.smpbo) {
             return;
         }
+#ifdef GGML_USE_HIP
+        if (sizeof(shared<C, V>) <= dev_info.smpb) {
+            available[device] = true;
+            return;
+        }
+#endif // GGML_USE_HIP
         const auto status = cudaFuncSetAttribute((const void *) gdn_single<C, V, BLOCKS>,
                                                  cudaFuncAttributeMaxDynamicSharedMemorySize, sizeof(shared<C, V>));
         available[device] = status == cudaSuccess;
@@ -442,6 +481,14 @@ static gdn_path select_gdn_mma_path(int device, const ggml_cuda_gdn_mma_args & a
     }
     const auto & info = ggml_cuda_info().devices[device];
 #ifdef GGML_USE_HIP
+    if (GGML_CUDA_CC_IS_RDNA3_0(info.cc)) {
+        // gfx1100 (RX 7900 XTX, 96 CUs, Wave32, 64 KB LDS/WG):
+        // Prefer slice32_one_block (40.8 KB LDS, PREFETCH + SPLIT_PROJECTION, 128 blocks for H=32).
+        if (init<16, 32, 1>(device)) {
+            return gdn_path::slice32_one_block;
+        }
+        return init<16, 64>(device) ? gdn_path::slice64 : gdn_path::ar;
+    }
     if (GGML_CUDA_CC_IS_RDNA3_5(info.cc)) {
         if (a.n_tokens < 2048) {
             return gdn_path::ar;
@@ -499,7 +546,11 @@ bool ggml_cuda_gdn_mma_launch(int device, const ggml_cuda_gdn_mma_args & a, cuda
     }
 #ifdef GGML_USE_HIP
     const int warp_size = ggml_cuda_info().devices[device].warp_size;
-    gdn_single<16, 64><<<a.H * a.n_seqs * 2, dim3(warp_size, 256 / warp_size), sizeof(shared<16, 64>), stream>>>(a);
+    if (path == gdn_path::slice32_one_block) {
+        gdn_single<16, 32, 1><<<a.H * a.n_seqs * 4, dim3(warp_size, 256 / warp_size), sizeof(shared<16, 32>), stream>>>(a);
+    } else {
+        gdn_single<16, 64><<<a.H * a.n_seqs * 2, dim3(warp_size, 256 / warp_size), sizeof(shared<16, 64>), stream>>>(a);
+    }
 #else
     if (path == gdn_path::slice32_two_blocks) {
         gdn_single<16, 32, 2><<<a.H * a.n_seqs * 4, dim3(32, 8), sizeof(shared<16, 32>), stream>>>(a);

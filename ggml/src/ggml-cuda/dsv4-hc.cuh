@@ -9,3 +9,10 @@ void ggml_cuda_op_dsv4_hc_post(ggml_backend_cuda_context & ctx, ggml_tensor * ds
 // fused MUL(x, scale_in) -> ADD(base) -> SIGMOID -> SCALE, dst is the SCALE node
 void ggml_cuda_op_dsv4_hc_weights(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * scale_in,
         const ggml_tensor * base, ggml_tensor * dst);
+// fused [shexp_gate_add ->] [SIGMOID -> SCALE ->] DSV4_HC_POST -> RMS_NORM -> MUL(w_norm)
+void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(
+        ggml_backend_cuda_context & ctx,
+        const ggml_tensor * x_or_moe, const ggml_tensor * residual, const ggml_tensor * post,
+        const ggml_tensor * w_norm, ggml_tensor * dst_post, ggml_tensor * dst_norm,
+        float gate_in, float gate_out, float eps,
+        const ggml_tensor * w_sh = nullptr, const ggml_tensor * cur = nullptr, const ggml_tensor * shexp = nullptr);

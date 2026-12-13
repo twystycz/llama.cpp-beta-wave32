@@ -79,6 +79,11 @@ void quantize_mmq_few_wmma_q8_1_cuda(
         const void * x, ggml_type type_src1, void * vy, mmq_q8_1_ds_layout ds_layout, int64_t ne00, int64_t s01, int64_t s02, int64_t s03,
         int64_t ne1, int64_t ne2, int64_t ne3, cudaStream_t stream);
 
+void quantize_mmq_few_wmma_id_q8_1_cuda(
+        const void * x, ggml_type type_src1, const int32_t * ids, void * vy, int * pairs, mmq_q8_1_ds_layout ds_layout, int64_t ne00, int64_t s11, int64_t s12,
+        int64_t ne11, int64_t n_experts, int64_t n_expert_used, int64_t n_tokens, int64_t si1, int64_t npairs_max,
+        float * dst, int64_t nrows_dst, int64_t stride_channel_dst, int64_t stride_col_dst, cudaStream_t stream);
+
 void quantize_mmq_fp4_cuda(const void *    x,
                              ggml_type       type_src1,
                              const int32_t * ids,

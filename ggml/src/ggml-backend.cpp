@@ -20,9 +20,43 @@
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+struct ggml_hip_prof_sched_state {
+    int    armed_tg_idx;
+    int    active;
+    int    flush_now;
+    int    tg_token_idx;
+    int    prof_mode;       // 0 = all_ops, 1..9 = single category isolation
+    int    n_splits;
+    int    n_cpu_splits;
+    int    n_gpu_splits;
+    int    n_h2d_inputs;
+    double cpu_ms;
+    double h2d_ms;
+    double d2h_ms;
+    double sync_ms;
+    double token_wall_ms;
+    char   split_desc[512];
+};
+
+extern "C" {
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+ggml_hip_prof_sched_state * ggml_hip_prof_get_state(void);
+
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+ggml_hip_prof_sched_state * ggml_hip_prof_get_state(void) {
+    static ggml_hip_prof_sched_state state = {};
+    return &state;
+}
+}
 
 #ifdef __APPLE__
 #include <sys/types.h>
@@ -2300,15 +2334,71 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
     GGML_ASSERT(sched);
     struct ggml_backend_sched_split * splits = sched->splits;
 
+    static const bool hip_prof_enabled = []() {
+        const char * env = getenv("GGML_HIP_PROFILE_OPS");
+        return env != nullptr && atoi(env) == 1;
+    }();
+
+    bool prof_token = false;
+    ggml_hip_prof_sched_state * prof_st = nullptr;
+    ggml_backend_t last_gpu_backend = nullptr;
+    std::chrono::steady_clock::time_point t_tok_start;
+
+    if (hip_prof_enabled) {
+        prof_st = ggml_hip_prof_get_state();
+        if (prof_st->armed_tg_idx > 0) {
+            const int armed_idx = prof_st->armed_tg_idx;
+            for (int b = 0; b < sched->n_backends; b++) {
+                ggml_backend_synchronize(sched->backends[b]);
+            }
+            memset(prof_st, 0, sizeof(*prof_st));
+            prof_st->active = 1;
+            prof_st->tg_token_idx = armed_idx;
+            prof_st->prof_mode = (armed_idx == 20) ? 0 : (armed_idx - 20);
+            prof_st->n_splits = sched->n_splits;
+            size_t pos = 0;
+            for (int s = 0; s < sched->n_splits; s++) {
+                ggml_backend_t sb = sched->backends[splits[s].backend_id];
+                const bool is_cpu = ggml_backend_dev_type(ggml_backend_get_device(sb)) == GGML_BACKEND_DEVICE_TYPE_CPU;
+                if (is_cpu) {
+                    prof_st->n_cpu_splits++;
+                } else {
+                    prof_st->n_gpu_splits++;
+                    last_gpu_backend = sb;
+                }
+                if (pos < sizeof(prof_st->split_desc) - 48 && s < 16) {
+                    pos += snprintf(prof_st->split_desc + pos, sizeof(prof_st->split_desc) - pos,
+                                    "%s%d:%s(n=%d,in=%d)", s > 0 ? " " : "", s,
+                                    ggml_backend_name(sb), splits[s].graph.n_nodes, splits[s].n_inputs);
+                }
+            }
+            if (sched->n_splits > 16 && pos < sizeof(prof_st->split_desc) - 16) {
+                snprintf(prof_st->split_desc + pos, sizeof(prof_st->split_desc) - pos, " ...(+%d)", sched->n_splits - 16);
+            }
+            prof_token = (last_gpu_backend != nullptr);
+            if (!prof_token) {
+                prof_st->active = 0;
+            } else {
+                t_tok_start = std::chrono::steady_clock::now();
+            }
+        }
+    }
+
     int prev_backend_id = -1;
 
     for (int split_id = 0; split_id < sched->n_splits; split_id++) {
         struct ggml_backend_sched_split * split = &splits[split_id];
         int split_backend_id = split->backend_id;
         ggml_backend_t split_backend = sched->backends[split_backend_id];
+        const bool split_is_cpu = prof_token &&
+            ggml_backend_dev_type(ggml_backend_get_device(split_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
 
         // ensure the previous split's async work has completed before we start
         // this split, the allocator may have reused buffer regions across splits
+        std::chrono::steady_clock::time_point t_p0;
+        if (prof_token) {
+            t_p0 = std::chrono::steady_clock::now();
+        }
         if (split->n_inputs == 0 && prev_backend_id >= 0 && prev_backend_id != split_backend_id) {
             if (sched->events[prev_backend_id][sched->cur_copy] != NULL) {
                 ggml_backend_event_synchronize(sched->events[prev_backend_id][sched->cur_copy]);
@@ -2316,14 +2406,22 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                 ggml_backend_synchronize(sched->backends[prev_backend_id]);
             }
         }
+        if (prof_token) {
+            prof_st->sync_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
+        }
 
         // copy the input tensors to the split backend
         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
+        if (prof_token) {
+            t_p0 = std::chrono::steady_clock::now();
+        }
         bool host_read_pending = false;
+        int n_copied = 0;
         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
             struct ggml_tensor * input = split->inputs[input_id];
             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
                 host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
+                n_copied++;
             }
         }
         // the host data of async copies can be overwritten by later splits or by the user after this function returns
@@ -2332,14 +2430,47 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         }
         // after the copies above, which may read host memory reused by the copies of the next split
         // before the weights, whose copy callback may queue large uploads
+        if (prof_token) {
+            const double dt = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
+            if (split_is_cpu) {
+                prof_st->d2h_ms += dt;
+            } else {
+                if (n_copied > 0 && !host_read_pending) {
+                    ggml_backend_synchronize(split_backend);
+                }
+                prof_st->h2d_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
+                prof_st->n_h2d_inputs += n_copied;
+            }
+            t_p0 = std::chrono::steady_clock::now();
+        }
         ggml_backend_sched_prefetch_inputs(sched, split_id);
+        if (prof_token) {
+            prof_st->d2h_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
+            t_p0 = std::chrono::steady_clock::now();
+        }
+        int n_w_copied = 0;
         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
             struct ggml_tensor * input = split->inputs[input_id];
             if (ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
                 ggml_backend_sched_copy_input(sched, split, input);
+                n_w_copied++;
+            }
+        }
+        if (prof_token && n_w_copied > 0) {
+            ggml_backend_synchronize(split_backend);
+            const double dt = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_p0).count();
+            if (split_is_cpu) {
+                prof_st->d2h_ms += dt;
+            } else {
+                prof_st->h2d_ms += dt;
+                prof_st->n_h2d_inputs += n_w_copied;
             }
         }
 
+        std::chrono::steady_clock::time_point t_cpu0;
+        if (split_is_cpu) {
+            t_cpu0 = std::chrono::steady_clock::now();
+        }
         if (!sched->callback_eval) {
             enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
             if (ec != GGML_STATUS_SUCCESS) {
@@ -2378,6 +2509,10 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
                 j0 = j1;
             }
         }
+        if (split_is_cpu) {
+            ggml_backend_synchronize(split_backend);
+            prof_st->cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_cpu0).count();
+        }
 
         // record the event of this split
         if (sched->events[split_backend_id][sched->cur_copy] != NULL) {
@@ -2385,6 +2520,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         }
 
         prev_backend_id = split_backend_id;
+    }
+
+    if (prof_token) {
+        ggml_backend_synchronize(last_gpu_backend);
+        prof_st->token_wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_tok_start).count();
+        prof_st->active = 0;
+        prof_st->flush_now = 1;
+        ggml_backend_synchronize(last_gpu_backend);
     }
 
     return GGML_STATUS_SUCCESS;
