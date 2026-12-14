@@ -1,137 +1,145 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" role="img" aria-label="llama.cpp beta-wave32 RDNA 3 gfx1100">
   <defs>
-    <linearGradient id="chassis" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#090a0d"/>
-      <stop offset="60%" stop-color="#111318"/>
-      <stop offset="100%" stop-color="#161114"/>
+    <linearGradient id="baseBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0d13"/>
+      <stop offset="50%" stop-color="#111520"/>
+      <stop offset="100%" stop-color="#191118"/>
     </linearGradient>
-    <radialGradient id="crimsonWash" cx="82%" cy="35%" r="48%">
-      <stop offset="0%" stop-color="#dc2626" stop-opacity="0.16"/>
-      <stop offset="55%" stop-color="#991b1b" stop-opacity="0.05"/>
-      <stop offset="100%" stop-color="#090a0d" stop-opacity="0"/>
+    <radialGradient id="crimsonAura" cx="78%" cy="35%" r="55%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.24"/>
+      <stop offset="45%" stop-color="#f97316" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0b0d13" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="accentMetal" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ef4444"/>
+    <linearGradient id="glassSurface" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.025"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="glassRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="accentMetal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f87171"/>
+      <stop offset="50%" stop-color="#ef4444"/>
       <stop offset="100%" stop-color="#d97706"/>
     </linearGradient>
-    <linearGradient id="topSheen" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
-      <stop offset="25%" stop-color="#ffffff" stop-opacity="0.14"/>
-      <stop offset="75%" stop-color="#ffffff" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-    <pattern id="microGrid" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#ffffff" stroke-opacity="0.025" stroke-width="1"/>
-    </pattern>
-    <filter id="matteGrain" x="0%" y="0%" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" seed="7" result="noise"/>
-      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.035 0" in="noise" result="grain"/>
-      <feBlend in="SourceGraphic" in2="grain" mode="screen"/>
+    <filter id="cardShadow" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="softGrain" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="19" result="n"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.028 0" in="n" result="g"/>
+      <feBlend in="SourceGraphic" in2="g" mode="screen"/>
     </filter>
   </defs>
 
-  <!-- Base chassis + texture -->
-  <g filter="url(#matteGrain)">
-    <rect width="1200" height="260" rx="12" fill="url(#chassis)"/>
-    <rect width="1200" height="260" rx="12" fill="url(#microGrid)"/>
-    <rect width="1200" height="260" rx="12" fill="url(#crimsonWash)"/>
-  </g>
-  <rect x="0.5" y="0.5" width="1199" height="259" rx="12" fill="none" stroke="#27272a" stroke-width="1"/>
-  <rect x="24" y="1" width="1152" height="1" fill="url(#topSheen)"/>
-
-  <!-- Precision corner registration ticks -->
-  <g stroke="#3f3f46" stroke-width="1">
-    <path d="M 18 28 L 18 18 L 28 18"/>
-    <path d="M 1172 18 L 1182 18 L 1182 28"/>
-    <path d="M 18 232 L 18 242 L 28 242"/>
-    <path d="M 1172 242 L 1182 242 L 1182 232"/>
+  <!-- Base + Grain -->
+  <g filter="url(#softGrain)">
+    <rect width="1200" height="260" rx="16" fill="url(#baseBg)"/>
+    <rect width="1200" height="260" rx="16" fill="url(#crimsonAura)"/>
   </g>
 
-  <!-- Left crimson-copper spine -->
-  <rect x="44" y="42" width="4" height="176" rx="2" fill="url(#accentMetal)"/>
+  <!-- Low-Poly Faceted Polymorphic Mesh -->
+  <g stroke="#ffffff" stroke-opacity="0.045" stroke-width="1">
+    <polygon points="680,0 860,0 770,115" fill="#ffffff" fill-opacity="0.015"/>
+    <polygon points="860,0 1050,0 940,105" fill="#ef4444" fill-opacity="0.04"/>
+    <polygon points="1050,0 1200,0 1200,130 940,105" fill="#ffffff" fill-opacity="0.025"/>
+    <polygon points="770,115 940,105 840,260 660,260" fill="#000000" fill-opacity="0.16"/>
+    <polygon points="940,105 1200,130 1060,260 840,260" fill="#ef4444" fill-opacity="0.035"/>
+    <polygon points="1200,130 1200,260 1060,260" fill="#000000" fill-opacity="0.22"/>
+    <polygon points="0,180 180,260 0,260" fill="#ffffff" fill-opacity="0.015"/>
+  </g>
 
-  <!-- Metadata header -->
-  <text x="64" y="54" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#a1a1aa" letter-spacing="1.4">
-    AMD RDNA 3  /  GFX1100  /  ROCM 6.4 HIP
+  <!-- Outer bevel rim -->
+  <rect x="0.75" y="0.75" width="1198.5" height="258.5" rx="15.5" fill="none" stroke="url(#glassRim)" stroke-width="1.2"/>
+
+  <!-- Tactile raised spine -->
+  <rect x="40" y="38" width="5" height="184" rx="2.5" fill="url(#accentMetal)"/>
+
+  <!-- Top metadata -->
+  <text x="64" y="54" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#a1a1aa" letter-spacing="1.6">
+    AMD RDNA 3  ·  GFX1100  ·  ROCM 6.4 HIP
   </text>
 
-  <!-- Main Title -->
-  <text x="64" y="108" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="300" fill="#e4e4e7" letter-spacing="-1">
+  <!-- Title -->
+  <text x="64" y="106" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="300" fill="#e4e4e7" letter-spacing="-1">
     llama.cpp <tspan font-weight="700" fill="#ffffff">beta-wave32</tspan>
   </text>
-
-  <!-- Subtitle -->
-  <text x="64" y="138" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="15.5" fill="#a1a1aa">
+  <text x="64" y="136" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="15.5" fill="#94a3b8">
     Wave32 MMQ fusion, spill-free GDN WMMA &amp; deferred MTP for Qwen4-35B-A3B on RX 7900 XTX
   </text>
 
-  <!-- Divider hairline -->
-  <line x1="64" y1="162" x2="760" y2="162" stroke="#27272a" stroke-width="1"/>
-
-  <!-- Bottom Telemetry Strip (clean non-overlapping columns) -->
-  <g transform="translate(64, 182)">
-    <text x="0" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">PREFILL · PP2048</text>
-    <text x="0" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#f4f4f5">4,487.7 <tspan font-size="12" font-weight="400" fill="#71717a">tok/s</tspan></text>
-
-    <line x1="196" y1="2" x2="196" y2="38" stroke="#27272a" stroke-width="1"/>
-
-    <text x="220" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">RAW DECODE · TG128</text>
-    <text x="220" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#f4f4f5">138.0 <tspan font-size="12" font-weight="400" fill="#71717a">tok/s</tspan></text>
-
-    <line x1="416" y1="2" x2="416" y2="38" stroke="#27272a" stroke-width="1"/>
-
-    <text x="440" y="12" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">DRAFT-MTP · N_MAX=2</text>
-    <text x="440" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#ef4444">183.2 <tspan font-size="12" font-weight="400" fill="#71717a">tok/s</tspan></text>
+  <!-- Polymorphic Glass Metric Cards -->
+  <g transform="translate(64, 158)" filter="url(#cardShadow)">
+    <rect width="208" height="64" rx="12" fill="#0e1118" fill-opacity="0.78"/>
+    <rect width="208" height="64" rx="12" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
+    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">PREFILL · PP2048</text>
+    <text x="16" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#fbbf24">4,487.7 <tspan font-size="11.5" font-weight="400" fill="#71717a">tok/s</tspan></text>
   </g>
 
-  <!-- Right Architectural Die Block (32 lanes = 4x8) -->
-  <g transform="translate(830, 44)">
-    <rect width="326" height="172" rx="8" fill="#0c0d11" stroke="#27272a"/>
-    <line x1="16" y1="34" x2="310" y2="34" stroke="#1f2028" stroke-width="1"/>
-    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#71717a" letter-spacing="1">SIMD32 // EXECUTION UNIT</text>
-    <text x="310" y="23" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#dc2626">GFX1100</text>
+  <g transform="translate(288, 158)" filter="url(#cardShadow)">
+    <rect width="208" height="64" rx="12" fill="#0e1118" fill-opacity="0.78"/>
+    <rect width="208" height="64" rx="12" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
+    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">RAW DECODE · TG128</text>
+    <text x="16" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#f4f4f5">138.0 <tspan font-size="11.5" font-weight="400" fill="#71717a">tok/s</tspan></text>
+  </g>
 
-    <!-- 32 hardware lanes (2 rows x 16 lanes) -->
-    <g transform="translate(16, 48)">
-      <!-- Row 0: 16 lanes -->
-      <rect x="0"   y="0" width="14" height="22" rx="1.5" fill="#dc2626"/>
-      <rect x="18"  y="0" width="14" height="22" rx="1.5" fill="#dc2626"/>
-      <rect x="36"  y="0" width="14" height="22" rx="1.5" fill="#dc2626"/>
-      <rect x="54"  y="0" width="14" height="22" rx="1.5" fill="#dc2626"/>
-      <rect x="74"  y="0" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.85"/>
-      <rect x="92"  y="0" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.85"/>
-      <rect x="110" y="0" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.85"/>
-      <rect x="128" y="0" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.85"/>
-      <rect x="148" y="0" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.85"/>
-      <rect x="166" y="0" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.85"/>
-      <rect x="184" y="0" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.85"/>
-      <rect x="202" y="0" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.85"/>
-      <rect x="222" y="0" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.85"/>
-      <rect x="240" y="0" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.85"/>
-      <rect x="258" y="0" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.85"/>
-      <rect x="276" y="0" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.85"/>
+  <g transform="translate(512, 158)" filter="url(#cardShadow)">
+    <rect width="224" height="64" rx="12" fill="#0e1118" fill-opacity="0.78"/>
+    <rect width="224" height="64" rx="12" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
+    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">DRAFT-MTP · N_MAX=2</text>
+    <text x="16" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#f87171">183.2 <tspan font-size="11.5" font-weight="400" fill="#71717a">tok/s</tspan></text>
+  </g>
 
-      <!-- Row 1: 16 lanes -->
-      <rect x="0"   y="28" width="14" height="22" rx="1.5" fill="#dc2626" fill-opacity="0.45"/>
-      <rect x="18"  y="28" width="14" height="22" rx="1.5" fill="#dc2626" fill-opacity="0.45"/>
-      <rect x="36"  y="28" width="14" height="22" rx="1.5" fill="#dc2626" fill-opacity="0.45"/>
-      <rect x="54"  y="28" width="14" height="22" rx="1.5" fill="#dc2626" fill-opacity="0.45"/>
-      <rect x="74"  y="28" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.4"/>
-      <rect x="92"  y="28" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.4"/>
-      <rect x="110" y="28" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.4"/>
-      <rect x="128" y="28" width="14" height="22" rx="1.5" fill="#e11d48" fill-opacity="0.4"/>
-      <rect x="148" y="28" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.4"/>
-      <rect x="166" y="28" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.4"/>
-      <rect x="184" y="28" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.4"/>
-      <rect x="202" y="28" width="14" height="22" rx="1.5" fill="#ea580c" fill-opacity="0.4"/>
-      <rect x="222" y="28" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.4"/>
-      <rect x="240" y="28" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.4"/>
-      <rect x="258" y="28" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.4"/>
-      <rect x="276" y="28" width="14" height="22" rx="1.5" fill="#d97706" fill-opacity="0.4"/>
+  <!-- Right Glassmorphic SIMD32 Module -->
+  <g transform="translate(818, 38)" filter="url(#cardShadow)">
+    <rect width="342" height="184" rx="14" fill="#0d1017" fill-opacity="0.82"/>
+    <rect width="342" height="184" rx="14" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
+    <text x="20" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#a1a1aa" letter-spacing="1">SIMD32 // EXECUTION UNIT</text>
+    <text x="322" y="29" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#f87171">GFX1100</text>
+    <line x1="20" y1="40" x2="322" y2="40" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+
+    <!-- Recessed neu-well for 32 lanes -->
+    <rect x="20" y="52" width="302" height="70" rx="8" fill="#07090d" stroke="#ffffff" stroke-opacity="0.05"/>
+    <g transform="translate(30, 62)">
+      <rect x="0"   y="0" width="14" height="22" rx="3" fill="#ef4444"/>
+      <rect x="18"  y="0" width="14" height="22" rx="3" fill="#ef4444"/>
+      <rect x="36"  y="0" width="14" height="22" rx="3" fill="#ef4444"/>
+      <rect x="54"  y="0" width="14" height="22" rx="3" fill="#ef4444"/>
+      <rect x="74"  y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
+      <rect x="92"  y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
+      <rect x="110" y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
+      <rect x="128" y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
+      <rect x="148" y="0" width="14" height="22" rx="3" fill="#f97316"/>
+      <rect x="166" y="0" width="14" height="22" rx="3" fill="#f97316"/>
+      <rect x="184" y="0" width="14" height="22" rx="3" fill="#f97316"/>
+      <rect x="202" y="0" width="14" height="22" rx="3" fill="#f97316"/>
+      <rect x="222" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
+      <rect x="240" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
+      <rect x="258" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
+      <rect x="276" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
+
+      <rect x="0"   y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
+      <rect x="18"  y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
+      <rect x="36"  y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
+      <rect x="54"  y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
+      <rect x="74"  y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
+      <rect x="92"  y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
+      <rect x="110" y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
+      <rect x="128" y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
+      <rect x="148" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
+      <rect x="166" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
+      <rect x="184" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
+      <rect x="202" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
+      <rect x="222" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
+      <rect x="240" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
+      <rect x="258" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
+      <rect x="276" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
     </g>
 
-    <line x1="16" y1="114" x2="310" y2="114" stroke="#1f2028" stroke-width="1"/>
-    <text x="16" y="135" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#d4d4d8">MMQ_FUSE · GDN_WMMA · SLC_NT</text>
-    <text x="16" y="155" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#71717a">96 CU · 96 MiB IC · 24 GiB GDDR6</text>
+    <text x="20" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#e4e4e7">MMQ_FUSE · GDN_WMMA · SLC_NT</text>
+    <text x="20" y="166" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#71717a">96 CU · 96 MiB IC · 24 GiB GDDR6</text>
   </g>
 </svg>
