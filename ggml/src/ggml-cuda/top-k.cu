@@ -1,3 +1,4 @@
+#include "argmax.cuh"
 #include "argsort.cuh"
 #include "top-k.cuh"
 
@@ -559,6 +560,11 @@ void ggml_cuda_op_top_k(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
         return;
     }
     GGML_ASSERT(k <= ncols);
+
+    if (k == 1 && ncols > 16384) {
+        ggml_cuda_argmax(ctx, dst);
+        return;
+    }
 
     const int device = ggml_cuda_get_device();
 

@@ -4,6 +4,7 @@
 #include "vecdotq.cuh"
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <type_traits>
 
@@ -1262,6 +1263,168 @@ static constexpr __host__ __device__ bool mmvq_supports_batch_fusion(ggml_type t
     }
 }
 
+template <ggml_type type, int pairs_per_warp, int nwarps>
+__launch_bounds__(nwarps * 32, 1)
+static __global__ void mul_mat_vec_q_k512_rdna3(
+        const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, float * dst_ptr,
+        const uint32_t nrows_x, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_dst,
+        const uint3 channel_ratio, const uint32_t stride_channel_x, const uint32_t stride_channel_y,
+        const uint32_t stride_channel_dst, const uint3 sample_ratio, const uint32_t stride_sample_x,
+        const uint32_t stride_sample_y, const uint32_t stride_sample_dst, const bool use_nt_flag) {
+    static_assert(type == GGML_TYPE_Q3_K || type == GGML_TYPE_IQ4_XS, "k512 paired kernel only supports Q3_K and IQ4_XS");
+    const void    * GGML_CUDA_RESTRICT vx  = vx_ptr;
+    const void    * GGML_CUDA_RESTRICT vy  = vy_ptr;
+    const int32_t * GGML_CUDA_RESTRICT ids = ids_ptr;
+    float         * GGML_CUDA_RESTRICT dst = dst_ptr;
+
+    constexpr int qk  = ggml_cuda_type_traits<type>::qk;
+    constexpr int qi  = ggml_cuda_type_traits<type>::qi;
+    constexpr int vdr = get_vdr_mmvq(type);
+    static_assert(qk == 256 && qi / vdr == 8, "k512 paired kernel expects 16 lanes per K=512 row");
+
+    constexpr vec_dot_q_cuda_t vec_dot_q_cuda    = get_vec_dot_q_cuda(type);
+    constexpr vec_dot_q_cuda_t vec_dot_q_cuda_nt = get_vec_dot_q_cuda_nt(type);
+
+    constexpr int rows_per_block = 2 * pairs_per_warp * nwarps;
+    const uint32_t row0          = rows_per_block * blockIdx.x;
+    const uint32_t warp_row_base = row0 + threadIdx.y * (2 * pairs_per_warp);
+    const uint32_t channel_dst   = blockIdx.y;
+    const uint32_t sample_dst    = blockIdx.z;
+
+    ggml_cuda_pdl_sync();
+
+    uint32_t channel_x;
+    uint32_t channel_y;
+    if (ids) {
+        const int32_t id = ids[channel_dst];
+        if (id < 0) {
+            if (threadIdx.x < 2 * pairs_per_warp) {
+                const uint32_t r = warp_row_base + threadIdx.x;
+                if (r < nrows_x && r < stride_col_dst) {
+                    dst[sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + r] = 0.0f;
+                }
+            }
+            return;
+        }
+        channel_x = id;
+        channel_y = fastmodulo(channel_dst, nchannels_y);
+    } else {
+        channel_x = fastdiv(channel_dst, channel_ratio);
+        channel_y = channel_dst;
+    }
+
+    const uint32_t sample_x = fastdiv(sample_dst, sample_ratio);
+    const uint32_t sample_y = sample_dst;
+
+    const int half_id = threadIdx.x >> 4;
+    const int lane16  = threadIdx.x & 15;
+    const int kbx     = lane16 >> 3;
+    const int kby     = kbx * (qk / QK8_1);
+    const int kqs     = vdr * (lane16 & 7);
+
+    const block_q8_1 * y = ((const block_q8_1 *) vy) + sample_y*stride_sample_y + channel_y*stride_channel_y + kby;
+    const uint32_t kbx_base = sample_x*stride_sample_x + channel_x*stride_channel_x;
+
+    float tmp[pairs_per_warp] = {0.0f};
+#pragma unroll
+    for (int p = 0; p < pairs_per_warp; ++p) {
+        const uint32_t r = warp_row_base + 2 * p + half_id;
+        if (r < nrows_x && r < stride_col_dst) {
+            const uint32_t row_kbx = kbx_base + r * stride_row_x + kbx;
+            if constexpr (type == GGML_TYPE_Q3_K) {
+                if (use_nt_flag) {
+                    tmp[p] = vec_dot_q_cuda_nt(vx, y, row_kbx, kqs);
+                } else {
+                    tmp[p] = vec_dot_q_cuda(vx, y, row_kbx, kqs);
+                }
+            } else {
+                tmp[p] = vec_dot_q_cuda(vx, y, row_kbx, kqs);
+            }
+        }
+    }
+
+    ggml_cuda_pdl_lc();
+
+    dst += sample_dst*stride_sample_dst + channel_dst*stride_channel_dst;
+#pragma unroll
+    for (int p = 0; p < pairs_per_warp; ++p) {
+        const float sum = warp_reduce_sum<16, true>(tmp[p]);
+        const uint32_t r = warp_row_base + 2 * p + half_id;
+        if (lane16 == 0 && r < nrows_x && r < stride_col_dst) {
+            dst[r] = sum;
+        }
+    }
+}
+
+template <ggml_type type>
+__launch_bounds__(get_mmvq_mmid_max_batch_for_device<type>() * 32, 1)
+static __global__ void mul_mat_vec_q_moe_k512_pair_rdna3(
+        const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, float * dst_ptr,
+        const uint3 nchannels_y, const uint32_t nrows_x, const uint32_t stride_row_x,
+        const uint32_t stride_col_y, const uint32_t stride_col_dst, const uint32_t stride_channel_x,
+        const uint32_t stride_channel_y, const uint32_t stride_channel_dst, const uint32_t ncols_dst,
+        const uint32_t ids_stride, const bool use_nt_flag) {
+    static_assert(type == GGML_TYPE_Q3_K || type == GGML_TYPE_IQ4_XS, "k512 paired MoE kernel only supports Q3_K and IQ4_XS");
+    const void    * GGML_CUDA_RESTRICT vx  = vx_ptr;
+    const void    * GGML_CUDA_RESTRICT vy  = vy_ptr;
+    const int32_t * GGML_CUDA_RESTRICT ids = ids_ptr;
+    float         * GGML_CUDA_RESTRICT dst = dst_ptr;
+
+    constexpr int qk  = ggml_cuda_type_traits<type>::qk;
+    constexpr int qi  = ggml_cuda_type_traits<type>::qi;
+    constexpr int vdr = get_vdr_mmvq(type);
+
+    constexpr vec_dot_q_cuda_t vec_dot_q_cuda    = get_vec_dot_q_cuda(type);
+    constexpr vec_dot_q_cuda_t vec_dot_q_cuda_nt = get_vec_dot_q_cuda_nt(type);
+
+    const uint32_t token_idx = threadIdx.y;
+    if (token_idx >= ncols_dst) {
+        return;
+    }
+
+    const uint32_t row0        = 2 * blockIdx.x;
+    const uint32_t channel_dst = blockIdx.y;
+
+    ggml_cuda_pdl_sync();
+
+    const int32_t id = ids[channel_dst + token_idx * ids_stride];
+    if (id < 0) {
+        if (threadIdx.x < 2 && row0 + threadIdx.x < nrows_x) {
+            dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + threadIdx.x] = 0.0f;
+        }
+        return;
+    }
+
+    const uint32_t channel_x = id;
+    const uint32_t channel_y = fastmodulo(channel_dst, nchannels_y);
+
+    const int half_id = threadIdx.x >> 4;
+    const int lane16  = threadIdx.x & 15;
+    const int kbx     = lane16 >> 3;
+    const int kby     = kbx * (qk / QK8_1);
+    const int kqs     = vdr * (lane16 & 7);
+
+    const uint32_t r = row0 + half_id;
+    const block_q8_1 * y = ((const block_q8_1 *) vy) + channel_y*stride_channel_y + token_idx*stride_col_y + kby;
+
+    float sum = 0.0f;
+    if (r < nrows_x) {
+        const uint32_t row_kbx = channel_x*stride_channel_x + r*stride_row_x + kbx;
+        if constexpr (type == GGML_TYPE_Q3_K) {
+            sum = use_nt_flag ? vec_dot_q_cuda_nt(vx, y, row_kbx, kqs) : vec_dot_q_cuda(vx, y, row_kbx, kqs);
+        } else {
+            sum = vec_dot_q_cuda(vx, y, row_kbx, kqs);
+        }
+    }
+
+    ggml_cuda_pdl_lc();
+
+    sum = warp_reduce_sum<16, true>(sum);
+    if (lane16 == 0 && r < nrows_x) {
+        dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + r] = sum;
+    }
+}
+
 template<ggml_type type, int c_ncols_dst, bool small_k = false, bool halve_iters = false>
 static void mul_mat_vec_q_switch_fusion(
         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
@@ -1303,14 +1466,32 @@ static void mul_mat_vec_q_moe_launch(
         const uint32_t ncols_dst, const uint32_t ids_stride,
         const int warp_size, const int nchannels_dst, cudaStream_t stream) {
 
+    const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
+                            fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+
+    if constexpr (type == GGML_TYPE_Q3_K || type == GGML_TYPE_IQ4_XS) {
+        if (!has_fusion && !fusion.shared_up && ncols_x == 512 && warp_size == 32) {
+            const int device = ggml_cuda_get_device();
+            const mmvq_parameter_table_id table_id = get_device_table_id(ggml_cuda_info().devices[device].cc);
+            if (table_id == MMVQ_PARAMETERS_RDNA3_0) {
+                const int64_t nblocks_rows = (nrows_x + 1) / 2;
+                const dim3 block_nums(nblocks_rows, nchannels_dst);
+                const dim3 block_dims(warp_size, ncols_dst);
+                const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
+                const bool use_nt_flag = (type == GGML_TYPE_Q3_K) && !fusion.disable_nt;
+                ggml_cuda_kernel_launch(mul_mat_vec_q_moe_k512_pair_rdna3<type>, launch_params,
+                    vx, vy, ids, dst, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
+                    stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride, use_nt_flag);
+                return;
+            }
+        }
+    }
+
     constexpr int rows_per_block = 2; // 2 gives best perf based on tuning
     const int64_t nblocks_rows = (nrows_x + rows_per_block - 1) / rows_per_block;
     const dim3 block_nums(nblocks_rows, nchannels_dst + (fusion.shared_up != nullptr));
     const dim3 block_dims(warp_size, ncols_dst);
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
-
-    const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-                            fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
 
     if (has_fusion) {
         ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, rows_per_block, true>, launch_params,
@@ -1450,6 +1631,26 @@ static void mul_mat_vec_q_switch_ncols_dst(
                     stride_sample_x, stride_sample_y, stride_sample_dst, dims.first, dims.second, 0, ids_stride,
                     stream);
             };
+
+            if constexpr (type == GGML_TYPE_Q3_K || type == GGML_TYPE_IQ4_XS) {
+                const bool has_fusion_any = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
+                                            fusion.x_scale != nullptr || fusion.gate_scale != nullptr || fusion.shared_up != nullptr;
+                if (ncols_x == 512 && !has_fusion_any && warp_size == 32 && table_id == MMVQ_PARAMETERS_RDNA3_0) {
+                    constexpr int c_pairs = 1;
+                    constexpr int c_nw    = 2;
+                    constexpr int c_rpb   = 2 * c_pairs * c_nw;
+                    const int64_t nblocks = (nrows_x + c_rpb - 1) / c_rpb;
+                    const dim3 block_nums(nblocks, nchannels_dst, nsamples_dst);
+                    const dim3 block_dims(32, c_nw, 1);
+                    const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
+                    const bool use_nt_flag = (type == GGML_TYPE_Q3_K) && !fusion.disable_nt && (ids != nullptr || fusion.dense_nt);
+                    ggml_cuda_kernel_launch(mul_mat_vec_q_k512_rdna3<type, c_pairs, c_nw>, lp,
+                        vx, vy, ids, dst, (uint32_t) nrows_x, nchannels_y_fd, (uint32_t) stride_row_x, (uint32_t) stride_col_dst,
+                        channel_ratio_fd, (uint32_t) stride_channel_x, (uint32_t) stride_channel_y, (uint32_t) stride_channel_dst,
+                        sample_ratio_fd, (uint32_t) stride_sample_x, (uint32_t) stride_sample_y, (uint32_t) stride_sample_dst, use_nt_flag);
+                    return;
+                }
+            }
 
             if (should_use_small_k(c_ncols_dst) ||
                     (table_id == MMVQ_PARAMETERS_RDNA3_0 &&
