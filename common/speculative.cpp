@@ -1990,18 +1990,6 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     std::vector<llama_pos>                   draft_pos0_val;
     bool                                     mtp_defer_enabled = true;
 
-    // Temporary sub-stage profiling (active only when GGML_HIP_PROFILE_MTP=1)
-    bool    prof_mtp        = false;
-    int64_t prof_proc_us    = 0;
-    int64_t prof_proc_calls = 0;
-    int64_t prof_proc_toks  = 0;
-    int64_t prof_dft_p0_us  = 0;
-    int64_t prof_dft_s0_us  = 0;
-    int64_t prof_dft_c0_us  = 0;
-    int64_t prof_dft_p1_us  = 0;
-    int64_t prof_dft_s1_us  = 0;
-    int64_t prof_accept_us  = 0;
-
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
         , params(params.draft)
@@ -2109,20 +2097,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
         SPC_TRC("- target h rows on the device: %s (draft: %s)\n",
                 dev_rows ? "yes" : "no", dev_rows_dft ? "yes" : "no");
-        {
-            const char * e = std::getenv("GGML_HIP_PROFILE_MTP");
-            prof_mtp = (e && std::atoi(e) == 1);
-        }
     }
 
     ~common_speculative_impl_draft_mtp() override {
-        if (prof_mtp) {
-            fprintf(stderr, "\n[MTP_PROF_DRAFT] process=%.2f ms (calls=%lld toks=%lld) | draft_i0(proc=%.2f, smpl=%.2f, copy=%.2f) ms | draft_i1(proc=%.2f, smpl=%.2f) ms | accept=%.2f ms\n",
-                    prof_proc_us / 1e3, (long long) prof_proc_calls, (long long) prof_proc_toks,
-                    prof_dft_p0_us / 1e3, prof_dft_s0_us / 1e3, prof_dft_c0_us / 1e3,
-                    prof_dft_p1_us / 1e3, prof_dft_s1_us / 1e3,
-                    prof_accept_us / 1e3);
-        }
         auto * ctx_dft = this->params.ctx_dft;
         if (dev_rows_dft && ctx_dft) {
             llama_set_embeddings_nextn_dev(ctx_dft, false);
@@ -2258,14 +2235,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     llama_set_nextn_layer_offset(ctx_dft, head);
                 }
 
-                const int64_t tp0 = prof_mtp ? ggml_time_us() : 0;
                 const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
-                if (prof_mtp) {
-                    llama_synchronize(ctx_dft);
-                    prof_proc_us += ggml_time_us() - tp0;
-                    prof_proc_calls++;
-                    prof_proc_toks += n_tokens;
-                }
                 if (rc != 0) {
                     SPC_ERR("llama_process(ctx_dft) head=%d failed rc=%d (pos=%d)\n",
                             head, (int) rc, (int) batch_in.tokens[0].pos[0]);
@@ -2404,13 +2374,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 llama_set_nextn_layer_offset(ctx_dft, i);
             }
 
-            const int64_t t_dp0 = prof_mtp ? ggml_time_us() : 0;
             int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
-            if (prof_mtp) {
-                llama_synchronize(ctx_dft);
-                const int64_t dt = ggml_time_us() - t_dp0;
-                if (i == 0) prof_dft_p0_us += dt; else prof_dft_p1_us += dt;
-            }
             if (ret != 0) {
                 SPC_ERR("llama_process[%d] returned %d\n", i, ret);
                 break;
@@ -2428,14 +2392,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
                 auto * smpl = smpls[seq_id].get();
 
-                const int64_t t_ds0 = prof_mtp ? ggml_time_us() : 0;
                 const llama_token id_sampled = common_sampler_sample(smpl, ctx_dft, i_last[seq_id], true);
 
                 const auto * cur_p = common_sampler_get_candidates(smpl, true);
-                if (prof_mtp) {
-                    const int64_t dt = ggml_time_us() - t_ds0;
-                    if (i == 0) prof_dft_s0_us += dt; else prof_dft_s1_us += dt;
-                }
 
                 for (int k = 0; k < std::min(3, (int) cur_p->size); ++k) {
                     SPC_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
@@ -2492,7 +2451,6 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     i_last[seq_id] = idx;
                 } else {
                     const int32_t idx = batch.add(id, dp.pos0 + i + 1, seq_id, true);
-                    const int64_t tc0 = prof_mtp ? ggml_time_us() : 0;
                     if (dev_rows && dev_rows_dft &&
                             llama_copy_embeddings_nextn_rows(params.ctx_tgt, n_batch_tgt + n_seq_tgt_max + seq_id, ctx_dft, i_last[seq_id], 1)) {
                         batch.set_embd_state_row(idx, n_batch_tgt + n_seq_tgt_max + seq_id);
@@ -2500,7 +2458,6 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                         const float * h_row = llama_get_embeddings_nextn_ith(ctx_dft, i_last[seq_id]);
                         batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
                     }
-                    if (prof_mtp) prof_dft_c0_us += ggml_time_us() - tc0;
                     i_last[seq_id] = idx;
                 }
             }

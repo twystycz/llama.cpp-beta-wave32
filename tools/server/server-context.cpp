@@ -4682,22 +4682,12 @@ private:
         // yield to the queue, so we can still handle metrics tasks while decoding
         // note: the sync is done here too, so that the wait is also covered by the yield
         int ret = 0;
-        static const bool prof_mtp = []() { const char * e = std::getenv("GGML_HIP_PROFILE_MTP"); return e && std::atoi(e) == 1; }();
-        static int64_t prof_tgt_us = 0; static int prof_tgt_n = 0;
-        const int64_t tt0 = prof_mtp ? ggml_time_us() : 0;
         queue_tasks.yield_to_queue([&]() {
             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
             if (ret == 0 && has_output) {
                 llama_synchronize(ctx_tgt);
             }
         });
-        if (prof_mtp && ret == 0) {
-            prof_tgt_us += ggml_time_us() - tt0;
-            prof_tgt_n++;
-            if (prof_tgt_n == 140) {
-                fprintf(stderr, "\n[MTP_PROF_TGT] calls=140 total_tgt_decode=%.2f ms\n", prof_tgt_us / 1e3);
-            }
-        }
 
         if (ret != 0) {
             {

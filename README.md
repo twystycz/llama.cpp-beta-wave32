@@ -23,6 +23,8 @@ The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal 
 
 The `llama.cpp` project is built on top of the [ggml](https://github.com/ggml-org/ggml) library.
 
+> **RDNA 3 (`gfx1100`) Beta Branch (`beta-wave32`):** Experimental Wave32 ROCm/HIP optimizations for Qwen4-35B-A3B on AMD RX 7900 XTX (`4,488 tok/s pp2048`, `137+ tok/s tg128`, `174–183 tok/s draft-mtp`). See [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for verified benchmarks, recommended Windows/HIP CLI flags, and known beta caveats.
+
 ## Quick start
 
 A few options to get `llama.cpp` installed on your machine:

@@ -1,5 +1,5 @@
 param(
-    [string]$ModelPath = "C:\Users\twist\.ollama\models\blobs\sha256-034db47f320f5afbd2ed29c09d27f0bd7707fd9a5adf9ee2ca13f5fdfb6fdb9d",
+    [string]$ModelPath = "Qwen4-35B-A3B-Heretic-Q3_K_M.gguf",
     [string]$BuildDir = "build-gfx1100",
     [int]$Repeats = 3
 )
