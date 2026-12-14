@@ -1075,6 +1075,75 @@ static bool test_hc_up_pre_gated(ggml_backend_t gpu, ggml_backend_t cpu, std::mt
     return ok;
 }
 
+static bool test_hc_up_pre_gated_q4k(ggml_backend_t gpu, ggml_backend_t cpu, std::mt19937 & rng, int64_t nt) {
+    const int64_t n_embd = 2048;
+    const int64_t hc     = 4;
+    const int64_t hc_lr  = 256;
+
+    ggml_init_params p = { ggml_tensor_overhead() * 16 + ggml_graph_overhead(), nullptr, true };
+    ggml_context * ctx = ggml_init(p);
+
+    ggml_tensor * w_up = ggml_new_tensor_2d(ctx, GGML_TYPE_Q4_K, hc_lr, n_embd * hc);
+    ggml_tensor * lo   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hc_lr, nt);
+    ggml_tensor * xn   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, n_embd * hc, nt);
+
+    ggml_tensor * gate = ggml_mul_mat(ctx, w_up, lo);
+    ggml_tensor * xn3  = ggml_reshape_3d(ctx, xn, n_embd, hc, nt);
+    ggml_tensor * g3   = ggml_reshape_3d(ctx, gate, n_embd, hc, nt);
+    ggml_tensor * out  = ggml_dsv4_hc_pre_gated(ctx, xn3, g3, 1.0f / (float) hc);
+
+    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, gpu);
+
+    std::vector<float> h_wf(n_embd * hc * hc_lr);
+    fill_random_f32(h_wf, rng, -0.25f, 0.25f);
+    std::vector<uint8_t> h_w(ggml_nbytes(w_up));
+    ggml_quantize_chunk(GGML_TYPE_Q4_K, h_wf.data(), h_w.data(), 0, n_embd * hc, hc_lr, nullptr);
+
+    std::vector<float> h_w_deq(n_embd * hc * hc_lr);
+    ggml_get_type_traits(GGML_TYPE_Q4_K)->to_float(h_w.data(), h_w_deq.data(), n_embd * hc * hc_lr);
+
+    std::vector<float> h_lo(hc_lr * nt), h_xn(n_embd * hc * nt);
+    fill_random_f32(h_lo, rng, -0.5f, 0.5f);
+    fill_random_f32(h_xn, rng, -0.5f, 0.5f);
+    ggml_backend_tensor_set(w_up, h_w.data(), 0, ggml_nbytes(w_up));
+    ggml_backend_tensor_set(lo,   h_lo.data(), 0, ggml_nbytes(lo));
+    ggml_backend_tensor_set(xn,   h_xn.data(), 0, ggml_nbytes(xn));
+
+    ggml_cgraph * gf = ggml_new_graph(ctx);
+    ggml_build_forward_expand(gf, out);
+    ggml_backend_graph_compute(gpu, gf);
+    ggml_backend_synchronize(gpu);
+
+    std::vector<float> got(n_embd * nt);
+    ggml_backend_tensor_get(out, got.data(), 0, ggml_nbytes(out));
+
+    std::vector<float> ref(n_embd * nt, 0.0f);
+    for (int64_t t = 0; t < nt; ++t) {
+        for (int64_t e = 0; e < n_embd; ++e) {
+            float acc = 0.0f;
+            for (int64_t s = 0; s < hc; ++s) {
+                const int64_t row = e + s * n_embd;
+                float g = 0.0f;
+                for (int64_t k = 0; k < hc_lr; ++k) {
+                    g += h_w_deq[row * hc_lr + k] * h_lo[t * hc_lr + k];
+                }
+                acc += h_xn[t * n_embd * hc + row] * (1.0f / (1.0f + expf(-g)));
+            }
+            ref[t * n_embd + e] = (1.0f / (float) hc) * acc;
+        }
+    }
+
+    ggml_backend_buffer_free(buf);
+    ggml_free(ctx);
+    GGML_UNUSED(cpu);
+
+    const float worst_err = max_abs_diff(ref, got);
+    const bool ok = worst_err < MAX_ABS_ERR_TOL;
+    printf("[%s] Fused hc_up_q4k+DSV4_HC_PRE_GATED (n_tokens=%lld)%*s max_abs_err = %.6e (tol %.1e)\n",
+           ok ? "PASS" : "FAIL", (long long) nt, 12, "", worst_err, MAX_ABS_ERR_TOL);
+    return ok;
+}
+
 static bool test_hc_post_rms_norm_mul(ggml_backend_t gpu, ggml_backend_t cpu, std::mt19937 & rng, int64_t nt, bool with_shexp) {
     const int64_t n_embd = 2048;
     const int64_t hc     = 4;
@@ -1322,6 +1391,7 @@ int main(void) {
     }
     for (int64_t nt : {1, 2, 3, 4, 8}) {
         all_ok &= test_hc_up_pre_gated(gpu, cpu, rng, nt);
+        all_ok &= test_hc_up_pre_gated_q4k(gpu, cpu, rng, nt);
     }
     for (int64_t nt : {1, 2, 3, 4}) {
         all_ok &= test_hc_post_rms_norm_mul(gpu, cpu, rng, nt, false);

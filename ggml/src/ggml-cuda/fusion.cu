@@ -1122,8 +1122,65 @@ static bool ggml_cuda_can_fuse(const struct ggml_cgraph *                cgraph,
         }
     }
 
-    std::initializer_list<enum ggml_op> rms_norm_mul_rope_ops          = { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE };
-    std::initializer_list<enum ggml_op> rms_norm_mul_rope_set_rows_ops = { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS };
+    std::initializer_list<enum ggml_op> rms_norm_mul_rope_ops                        = { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE };
+    std::initializer_list<enum ggml_op> rms_norm_mul_rope_set_rows_ops               = { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS };
+    std::initializer_list<enum ggml_op> scale_reshape_rms_norm_mul_rope_ops          = { GGML_OP_SCALE, GGML_OP_RESHAPE, GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE };
+    std::initializer_list<enum ggml_op> scale_reshape_rms_norm_mul_rope_set_rows_ops = { GGML_OP_SCALE, GGML_OP_RESHAPE, GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS };
+
+    auto should_fuse_scale_reshape_rms_norm_mul_rope = [](const ggml_tensor * scale,
+                                                          const ggml_tensor * reshape,
+                                                          const ggml_tensor * rms_norm,
+                                                          const ggml_tensor * mul,
+                                                          const ggml_tensor * rope) {
+        if (scale->op != GGML_OP_SCALE || reshape->op != GGML_OP_RESHAPE) {
+            return false;
+        }
+        if (scale->src[0]->type != GGML_TYPE_F32 || scale->type != GGML_TYPE_F32 || !ggml_is_contiguous(scale->src[0])) {
+            return false;
+        }
+        float bias = 0.0f;
+        memcpy(&bias, (const float *) scale->op_params + 1, sizeof(float));
+        if (bias != 0.0f) {
+            return false;
+        }
+        if (reshape->src[0] != scale || rms_norm->src[0] != reshape ||
+            (mul->src[0] != rms_norm && mul->src[1] != rms_norm)) {
+            return false;
+        }
+        return ggml_cuda_should_fuse_rms_norm_mul_rope(rms_norm, mul, rope);
+    };
+
+    if (is_equal(scale_reshape_rms_norm_mul_rope_set_rows_ops, ops) && ggml_can_fuse_subgraph(cgraph, node_idx, ops, { node_idx + 6 })) {
+        const ggml_tensor * scale    = cgraph->nodes[node_idx];
+        const ggml_tensor * reshape  = cgraph->nodes[node_idx + 1];
+        const ggml_tensor * rms_norm = cgraph->nodes[node_idx + 2];
+        const ggml_tensor * mul      = cgraph->nodes[node_idx + 3];
+        const ggml_tensor * rope     = cgraph->nodes[node_idx + 4];
+        const ggml_tensor * view     = cgraph->nodes[node_idx + 5];
+        const ggml_tensor * set_rows = cgraph->nodes[node_idx + 6];
+
+        if (should_fuse_scale_reshape_rms_norm_mul_rope(scale, reshape, rms_norm, mul, rope) &&
+            view->src[0] == rope && set_rows->src[0] == view &&
+            ggml_cuda_should_fuse_rope_set_rows(rope, view, set_rows)) {
+            int out_nodes[] = { node_idx + 6 };
+            return ggml_cuda_check_fusion_memory_ranges(cgraph, node_idx, (int)ops.size(), out_nodes, 1);
+        }
+        return false;
+    }
+
+    if (is_equal(scale_reshape_rms_norm_mul_rope_ops, ops) && ggml_can_fuse_subgraph(cgraph, node_idx, ops, { node_idx + 4 })) {
+        const ggml_tensor * scale    = cgraph->nodes[node_idx];
+        const ggml_tensor * reshape  = cgraph->nodes[node_idx + 1];
+        const ggml_tensor * rms_norm = cgraph->nodes[node_idx + 2];
+        const ggml_tensor * mul      = cgraph->nodes[node_idx + 3];
+        const ggml_tensor * rope     = cgraph->nodes[node_idx + 4];
+
+        if (should_fuse_scale_reshape_rms_norm_mul_rope(scale, reshape, rms_norm, mul, rope)) {
+            int out_nodes[] = { node_idx + 4 };
+            return ggml_cuda_check_fusion_memory_ranges(cgraph, node_idx, (int)ops.size(), out_nodes, 1);
+        }
+        return false;
+    }
 
     if (is_equal(rms_norm_mul_rope_set_rows_ops, ops) && ggml_can_fuse_subgraph(cgraph, node_idx, ops, { node_idx + 4 })) {
         const ggml_tensor * rms_norm = cgraph->nodes[node_idx];
@@ -3030,7 +3087,7 @@ static bool ggml_cuda_match_hc_up_pre_gated(
     if (hc_pre->src[1] != resh || resh->src[0] != mm) {
         return false;
     }
-    if (w_up->type != GGML_TYPE_BF16 || lo->type != GGML_TYPE_F32 ||
+    if ((w_up->type != GGML_TYPE_BF16 && w_up->type != GGML_TYPE_Q4_K) || lo->type != GGML_TYPE_F32 ||
             xn->type != GGML_TYPE_F32 || hc_pre->type != GGML_TYPE_F32) {
         return false;
     }
@@ -3053,7 +3110,9 @@ static bool ggml_cuda_match_hc_up_pre_gated(
             !ggml_is_contiguous(xn) || !ggml_is_contiguous(hc_pre)) {
         return false;
     }
-    if ((uintptr_t) w_up->data % 16 != 0 || (uintptr_t) lo->data % 16 != 0) {
+    if ((w_up->type == GGML_TYPE_BF16 && (uintptr_t) w_up->data % 16 != 0) ||
+            (w_up->type == GGML_TYPE_Q4_K && (uintptr_t) w_up->data % 4 != 0) ||
+            (uintptr_t) lo->data % 16 != 0) {
         return false;
     }
     w_up_out   = w_up;
@@ -4043,6 +4102,16 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST }, { GGML_UNARY_OP_SIGMOID })) {
         ggml_cuda_op_dsv4_hc_post(*cuda_ctx, cgraph->nodes[i + 2], nullptr, cgraph->nodes[i + 1]);
         return 2;
+    }
+
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_SCALE, GGML_OP_RESHAPE, GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {})) {
+        ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, cgraph->nodes[i + 2], cgraph->nodes[i + 3], cgraph->nodes[i + 4], cgraph->nodes[i + 6], node);
+        return 6;
+    }
+
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_SCALE, GGML_OP_RESHAPE, GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE }, {})) {
+        ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, cgraph->nodes[i + 2], cgraph->nodes[i + 3], cgraph->nodes[i + 4], nullptr, node);
+        return 4;
     }
 
     if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_SCALE, GGML_OP_UNARY, GGML_OP_SCALE }, { GGML_UNARY_OP_TANH })) {

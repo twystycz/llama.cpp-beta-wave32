@@ -4,6 +4,7 @@
 #include "mmvf.cuh"
 #include "mmf.cuh"
 #include "convert.cuh"
+#include "dequantize.cuh"
 
 static __device__ __forceinline__ float2 mmvf_load_fp8x2(const ggml_fp8_e4m3_t * x, const int col2) {
 #if defined(FP8_AVAILABLE) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
@@ -1395,6 +1396,99 @@ static __global__ void mul_mat_vec_bf16_hc_pre_gated_rdna3(
     }
 }
 
+template <int nw, int ncols_dst>
+static __global__ void mul_mat_vec_q4_K_hc_pre_gated_rdna3(
+        const block_q4_K * __restrict__ w_up,
+        const float      * __restrict__ lo,
+        const float      * __restrict__ xn,
+        float            * __restrict__ dst,
+        const int n_embd,
+        const int stride_lo,
+        const int sx1,
+        const int sx2,
+        const int sd1,
+        const float scale) {
+    constexpr int warp_size = 32;
+    constexpr int hc = 4;
+    const int tid = threadIdx.x;
+    const int lane = tid & (warp_size - 1);
+    const int warp_id = tid / warp_size;
+    const int e = blockIdx.x * nw + warp_id;
+
+    __shared__ float s_lo[ncols_dst][256];
+#pragma unroll
+    for (int t = 0; t < ncols_dst; ++t) {
+        s_lo[t][tid]       = lo[int64_t(t) * stride_lo + tid];
+        s_lo[t][tid + 128] = lo[int64_t(t) * stride_lo + tid + 128];
+    }
+    __syncthreads();
+
+    if (e >= n_embd) {
+        return;
+    }
+
+    float ly[ncols_dst][8];
+#pragma unroll
+    for (int t = 0; t < ncols_dst; ++t) {
+#pragma unroll
+        for (int il = 0; il < 4; ++il) {
+            ly[t][2 * il + 0] = s_lo[t][64 * il + lane];
+            ly[t][2 * il + 1] = s_lo[t][64 * il + 32 + lane];
+        }
+    }
+
+    float acc[ncols_dst];
+#pragma unroll
+    for (int t = 0; t < ncols_dst; ++t) {
+        acc[t] = 0.0f;
+    }
+
+#pragma unroll
+    for (int s = 0; s < hc; ++s) {
+        const int row = e + s * n_embd;
+        const block_q4_K & bq = w_up[row];
+        const float dall = float(__low2half(bq.dm));
+        const float dmin = float(__high2half(bq.dm));
+
+        float tx_lo[4], tx_hi[4];
+#pragma unroll
+        for (int il = 0; il < 4; ++il) {
+            uint8_t sc1, mn1, sc2, mn2;
+            get_scale_min_k4(2 * il + 0, bq.scales, sc1, mn1);
+            get_scale_min_k4(2 * il + 1, bq.scales, sc2, mn2);
+            const float d1 = dall * sc1;
+            const float m1 = dmin * mn1;
+            const float d2 = dall * sc2;
+            const float m2 = dmin * mn2;
+            const uint8_t q = bq.qs[32 * il + lane];
+            tx_lo[il] = d1 * (q & 0xF) - m1;
+            tx_hi[il] = d2 * (q >>  4) - m2;
+        }
+
+#pragma unroll
+        for (int t = 0; t < ncols_dst; ++t) {
+            float dot = 0.0f;
+#pragma unroll
+            for (int il = 0; il < 4; ++il) {
+                ggml_cuda_mad(dot, tx_lo[il], ly[t][2 * il + 0]);
+                ggml_cuda_mad(dot, tx_hi[il], ly[t][2 * il + 1]);
+            }
+            const float gate = warp_reduce_sum<warp_size, true>(dot);
+            if (lane == 0) {
+                const float xv = xn[int64_t(t) * sx2 + int64_t(s) * sx1 + e];
+                acc[t] += xv * (1.0f / (1.0f + expf(-gate)));
+            }
+        }
+    }
+
+    if (lane == 0) {
+#pragma unroll
+        for (int t = 0; t < ncols_dst; ++t) {
+            dst[int64_t(t) * sd1 + e] = scale * acc[t];
+        }
+    }
+}
+
 void ggml_cuda_op_hc_up_pre_gated(
         ggml_backend_cuda_context & ctx,
         const ggml_tensor * w_up, const ggml_tensor * lo, const ggml_tensor * xn, ggml_tensor * dst,
@@ -1411,10 +1505,27 @@ void ggml_cuda_op_hc_up_pre_gated(
     const dim3 block_dims(32 * nw, 1, 1);
     const ggml_cuda_kernel_launch_params launch_params = { block_nums, block_dims, 0, ctx.stream() };
 
+    const float * lo_ptr = (const float *) lo->data;
+    const float * xn_ptr = (const float *) xn->data;
+    float       * d_ptr  = (float *) dst->data;
+
+    if (w_up->type == GGML_TYPE_Q4_K) {
+        const block_q4_K * w_ptr = (const block_q4_K *) w_up->data;
+        switch (nt) {
+            case 1: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 1>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 2: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 2>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 3: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 3>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 4: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 4>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 5: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 5>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 6: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 6>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 7: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 7>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            case 8: ggml_cuda_kernel_launch(mul_mat_vec_q4_K_hc_pre_gated_rdna3<nw, 8>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
+            default: GGML_ABORT("unsupported nt for hc_up_pre_gated");
+        }
+        return;
+    }
+
     const nv_bfloat16 * w_ptr  = (const nv_bfloat16 *) w_up->data;
-    const float       * lo_ptr = (const float *) lo->data;
-    const float       * xn_ptr = (const float *) xn->data;
-    float             * d_ptr  = (float *) dst->data;
 
     switch (nt) {
         case 1: ggml_cuda_kernel_launch(mul_mat_vec_bf16_hc_pre_gated_rdna3<nw, 1>, launch_params, w_ptr, lo_ptr, xn_ptr, d_ptr, n_embd, stride_lo, sx1, sx2, sd1, scale); break;
