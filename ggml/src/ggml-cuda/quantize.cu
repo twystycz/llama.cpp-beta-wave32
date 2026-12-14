@@ -152,6 +152,59 @@ static __global__ void quantize_q8_1(
     y[ib].ds = make_half2(d, d * sum);
 }
 
+template <typename src_t>
+__launch_bounds__(CUDA_QUANTIZE_BLOCK_SIZE, 1)
+static __global__ void quantize_q8_1_sigmoid_mul(
+        const src_t * x_ptr, const src_t * gate_ptr, void * vy_ptr,
+        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
+        const int64_t g01, const int64_t g02, const int64_t g03,
+        const int64_t ne0, const uint32_t ne1, const uint3 ne2) {
+    ggml_cuda_pdl_lc();
+    const src_t * GGML_CUDA_RESTRICT x    = x_ptr;
+    const src_t * GGML_CUDA_RESTRICT gate = gate_ptr;
+    void        * GGML_CUDA_RESTRICT vy   = vy_ptr;
+    const int64_t i0 = (int64_t)blockDim.x*blockIdx.x + threadIdx.x;
+
+    if (i0 >= ne0) {
+        return;
+    }
+
+    const int64_t i3 = fastdiv(blockIdx.z, ne2);
+    const int64_t i2 = blockIdx.z - i3*ne2.z;
+    const int64_t i1 = blockIdx.y;
+
+    const int64_t i_cont = ((i3*ne2.z + i2) * ne1 + i1) * ne0 + i0;
+
+    block_q8_1 * y = (block_q8_1 *) vy;
+
+    const int64_t ib  = i_cont / QK8_1;
+    const int64_t iqs = i_cont % QK8_1;
+
+    ggml_cuda_pdl_sync();
+    float xi = 0.0f;
+    if (i0 < ne00) {
+        const float xv = ggml_cuda_cast<float>(x[i3*s03 + i2*s02 + i1*s01 + i0]);
+        const float gv = ggml_cuda_cast<float>(gate[i3*g03 + i2*g02 + i1*g01 + i0]);
+        xi = xv * (1.0f / (1.0f + expf(-gv)));
+    }
+    float amax = fabsf(xi);
+
+    amax = warp_reduce_max<QK8_1>(amax);
+
+    const float  d = amax / 127.0f;
+    const int8_t q = amax == 0.0f ? 0 : roundf(xi / d);
+
+    const int sum = warp_reduce_sum<QK8_1, true>((int) q);
+
+    y[ib].qs[iqs] = q;
+
+    if (iqs > 0) {
+        return;
+    }
+
+    y[ib].ds = make_half2(d, d * sum);
+}
+
 __device__ __forceinline__ uint8_t compute_e8m0_scale(float amax) {
     if (!(amax > 0.0f)) {
         return 0;
@@ -670,6 +723,24 @@ void quantize_row_q8_1_cuda(
         const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, cudaStream_t stream) {
     quantize_launch_typed(x, type_src1, [&](auto * x_t) {
         quantize_row_q8_1_cuda(x_t, vy, ne00, s01, s02, s03, ne0, ne1, ne2, ne3, stream);
+    });
+}
+
+void quantize_row_q8_1_sigmoid_mul_cuda(
+        const void * x, const void * gate, const ggml_type type_src1, void * vy,
+        const int64_t ne00, const int64_t s01, const int64_t s02, const int64_t s03,
+        const int64_t g01, const int64_t g02, const int64_t g03,
+        const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, cudaStream_t stream) {
+    GGML_ASSERT(ne0 % QK8_1 == 0);
+    const uint3 ne2_fastdiv = init_fastdiv_values(ne2);
+    const int64_t block_num_x = (ne0 + CUDA_QUANTIZE_BLOCK_SIZE - 1) / CUDA_QUANTIZE_BLOCK_SIZE;
+    const dim3 num_blocks(block_num_x, ne1, ne2*ne3);
+    const dim3 block_size(CUDA_QUANTIZE_BLOCK_SIZE, 1, 1);
+    const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(num_blocks, block_size, 0, stream);
+    quantize_launch_typed(x, type_src1, [&](auto * x_t) {
+        using src_t = std::remove_const_t<std::remove_pointer_t<decltype(x_t)>>;
+        ggml_cuda_kernel_launch(quantize_q8_1_sigmoid_mul<src_t>, launch_params,
+            x_t, (const src_t *) gate, vy, ne00, s01, s02, s03, g01, g02, g03, ne0, ne1, ne2_fastdiv);
     });
 }
 

@@ -145,6 +145,16 @@ bool run_and_compare(
     }
 
     const float err = max_abs_diff(ref_out, gpu_out);
+    if (std::isnan(err) || err > 0.5f) {
+        int printed = 0;
+        for (size_t k = 0; k < ref_out.size() && printed < 8; ++k) {
+            if (std::isnan(gpu_out[k]) || std::fabs(ref_out[k] - gpu_out[k]) > 0.5f) {
+                printf("  MISMATCH idx=%zu (r=%lld, c=%lld): ref=%.6f gpu=%.6f\n",
+                       k, (long long)(k % dst->ne[0]), (long long)(k / dst->ne[0]), ref_out[k], gpu_out[k]);
+                printed++;
+            }
+        }
+    }
     const bool ok = !std::isnan(err) && err < MAX_ABS_ERR_TOL;
     printf("[%s] %-62s max_abs_err = %.6e (tol %.1e)\n",
            ok ? "PASS" : "FAIL", label, err, MAX_ABS_ERR_TOL);
@@ -884,6 +894,66 @@ bool test_moe_fused_gate_up_shared(
     return ok;
 }
 
+bool test_q3k_mmq_fusion_diag(ggml_backend_t gpu, ggml_backend_t cpu, std::mt19937 & rng, ggml_type wtype, bool use_id, int64_t n_tokens, int64_t n_out = 512, int64_t n_exp_override = -1) {
+    const int64_t n_in = 2048, n_exp = n_exp_override > 0 ? n_exp_override : (use_id ? 32 : 12), n_used = use_id ? 8 : 1;
+    std::vector<float> wg_v(n_in * n_out * n_exp), wu_v, x_v(use_id ? n_in * n_tokens : n_in * n_tokens * n_exp);
+    fill_random_f32(wg_v, rng, -0.05f, 0.05f);
+    wu_v = wg_v;
+    fill_random_f32(x_v,  rng, -0.50f, 0.50f);
+    std::vector<int32_t> ids_v;
+    if (use_id) {
+        ids_v.resize(n_used * n_tokens);
+        for (int64_t t = 0; t < n_tokens; ++t) {
+            for (int64_t k = 0; k < n_used; ++k) {
+                ids_v[t * n_used + k] = (int32_t) ((t * 3 + k * 4) % n_exp);
+            }
+        }
+    }
+    auto run_backend = [&](ggml_backend_t backend, std::vector<float> & out) {
+        ggml_init_params w_ip = { 4 * 1024 * 1024, nullptr, true };
+        ggml_context * w_ctx = ggml_init(w_ip);
+        ggml_tensor * w_gate = ggml_new_tensor_3d(w_ctx, wtype, n_in, n_out, n_exp);
+        ggml_tensor * w_up   = ggml_new_tensor_3d(w_ctx, wtype, n_in, n_out, n_exp);
+        ggml_tensor * x      = use_id ? ggml_new_tensor_2d(w_ctx, GGML_TYPE_F32, n_in, n_tokens)
+                                      : ggml_new_tensor_3d(w_ctx, GGML_TYPE_F32, n_in, n_tokens, n_exp);
+        ggml_tensor * ids    = use_id ? ggml_new_tensor_2d(w_ctx, GGML_TYPE_I32, n_used, n_tokens) : nullptr;
+        ggml_backend_buffer_t w_buf = ggml_backend_alloc_ctx_tensors(w_ctx, backend);
+        set_tensor_quantized(w_gate, wg_v);
+        set_tensor_quantized(w_up,   wu_v);
+        set_tensor_f32(x, x_v);
+        if (ids) {
+            ggml_backend_tensor_set(ids, ids_v.data(), 0, ids_v.size() * sizeof(int32_t));
+        }
+
+        ggml_init_params g_ip = { 8 * 1024 * 1024, nullptr, true };
+        ggml_context * ctx = ggml_init(g_ip);
+        ggml_tensor * x_r  = use_id ? ggml_reshape_3d(ctx, x, n_in, 1, n_tokens) : x;
+        ggml_tensor * g    = use_id ? ggml_mul_mat_id(ctx, w_gate, x_r, ids) : ggml_mul_mat(ctx, w_gate, x_r);
+        ggml_tensor * u    = use_id ? ggml_mul_mat_id(ctx, w_up,   x_r, ids) : ggml_mul_mat(ctx, w_up,   x_r);
+        ggml_tensor * dst  = ggml_swiglu_split(ctx, g, u);
+        ggml_cgraph * gf   = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, dst);
+        ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+        ggml_gallocr_alloc_graph(alloc, gf);
+        ggml_backend_graph_compute(backend, gf);
+        out.resize(ggml_nelements(dst));
+        ggml_backend_tensor_get(dst, out.data(), 0, ggml_nbytes(dst));
+        ggml_gallocr_free(alloc);
+        ggml_free(ctx);
+        ggml_backend_buffer_free(w_buf);
+        ggml_free(w_ctx);
+    };
+    std::vector<float> ref_out, gpu_out;
+    run_backend(cpu, ref_out);
+    run_backend(gpu, gpu_out);
+    const float err = max_abs_diff(ref_out, gpu_out);
+    char label[96];
+    snprintf(label, sizeof(label), "DIAG %s MMQ (id=%d,out=%lld,exp=%lld,nt=%lld)", ggml_type_name(wtype), use_id ? 1 : 0, (long long) n_out, (long long) n_exp, (long long) n_tokens);
+    const bool ok = !std::isnan(err) && err < 0.05f;
+    printf("[%s] %-62s max_abs_err = %.6e\n", ok ? "PASS" : "FAIL", label, err);
+    return ok;
+}
+
 bool test_multislot_hipgraph_buckets(ggml_backend_t gpu, ggml_backend_t cpu, std::mt19937 & rng) {
     const int64_t n_in  = 2048;
     const int64_t n_out = 512;
@@ -1239,7 +1309,7 @@ static bool test_moe_router_topk_256(ggml_backend_t gpu, ggml_backend_t cpu, std
 
 } // namespace
 
-int main() {
+int main(int argc, char ** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     ggml_backend_load_all();
 
@@ -1253,6 +1323,19 @@ int main() {
     }
 
     std::mt19937 rng(42);
+    if (argc > 1 && strcmp(argv[1], "--q3k-mmq-diag") == 0) {
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q4_K, false, 64, 3072, 1);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q4_K, false, 64,  512, 6);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q4_K, false, 64,  512, 12);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q4_K, true, 256,  512, 32);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q3_K, false, 64, 3072, 1);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q3_K, false, 64,  512, 6);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q3_K, true,  64,  512, 32);
+        test_q3k_mmq_fusion_diag(gpu, cpu, rng, GGML_TYPE_Q3_K, true, 256,  512, 32);
+        ggml_backend_free(gpu);
+        ggml_backend_free(cpu);
+        return 0;
+    }
     bool all_ok = true;
 
     for (int64_t nt : {1, 3, 8, 64, 512}) {

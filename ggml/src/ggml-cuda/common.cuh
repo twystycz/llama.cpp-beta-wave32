@@ -1623,6 +1623,7 @@ struct ggml_cuda_mm_fusion_args_host {
     bool has_out_scale = false;
     ggml_tensor * out_silu_dst = nullptr;
     int32_t out_silu_rows = 0;
+    const ggml_tensor * src1_sigmoid_gate = nullptr;
 };
 struct ggml_cuda_mm_fusion_args_device {
     const void * x_bias = nullptr;

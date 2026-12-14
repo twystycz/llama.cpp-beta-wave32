@@ -3938,7 +3938,13 @@ private:
                     GGML_ASSERT(ckpt.load_dft(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
                 }
 
-                if (!llama_memory_seq_rm(llama_get_memory(ctx_dft), slot.id, ckpt.pos_max + 1, -1)) {
+                llama_pos rm_pos = ckpt.pos_max + 1;
+                if (!use_ckpt_dft && !draft.empty() && common_speculative_can_defer_verify(spec.get())) {
+                    rm_pos = ckpt.pos_max + 2;
+                    common_speculative_mark_draft_pos0_kept(spec.get(), slot.id, ckpt.pos_max + 1);
+                }
+
+                if (!llama_memory_seq_rm(llama_get_memory(ctx_dft), slot.id, rm_pos, -1)) {
                     GGML_ABORT("failed to remove sequence %d\n", slot.id);
                 }
             }
@@ -4676,12 +4682,22 @@ private:
         // yield to the queue, so we can still handle metrics tasks while decoding
         // note: the sync is done here too, so that the wait is also covered by the yield
         int ret = 0;
+        static const bool prof_mtp = []() { const char * e = std::getenv("GGML_HIP_PROFILE_MTP"); return e && std::atoi(e) == 1; }();
+        static int64_t prof_tgt_us = 0; static int prof_tgt_n = 0;
+        const int64_t tt0 = prof_mtp ? ggml_time_us() : 0;
         queue_tasks.yield_to_queue([&]() {
             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
             if (ret == 0 && has_output) {
                 llama_synchronize(ctx_tgt);
             }
         });
+        if (prof_mtp && ret == 0) {
+            prof_tgt_us += ggml_time_us() - tt0;
+            prof_tgt_n++;
+            if (prof_tgt_n == 140) {
+                fprintf(stderr, "\n[MTP_PROF_TGT] calls=140 total_tgt_decode=%.2f ms\n", prof_tgt_us / 1e3);
+            }
+        }
 
         if (ret != 0) {
             {
@@ -4740,16 +4756,53 @@ private:
         //       for now, always re-evaluate for simplicity
         //       ref: https://github.com/ggml-org/llama.cpp/pull/22728#issuecomment-4400925384
         if (spec) {
-            bool ok = true;
-            queue_tasks.yield_to_queue([&]() {
-                ok = common_speculative_process(spec.get(), batch.view);
-            });
+            bool deferred_all = false;
+            if (common_speculative_can_defer_verify(spec.get()) && batch.view.size() > 0 &&
+                    ctx_dft_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_FULL) {
+                size_t n_spec_toks = 0;
+                bool can_defer = true;
+                for (const auto & slot : slots) {
+                    if (slot.state == SLOT_STATE_GENERATING && !slot.spec_i_batch.empty()) {
+                        if (slot.spec_is_replay || slot.spec_i_batch.front() < off ||
+                                slot.spec_i_batch.back() >= off + batch.view.size() ||
+                                slot.spec_i_batch.back() - slot.spec_i_batch.front() + 1 != (int32_t) slot.spec_i_batch.size()) {
+                            can_defer = false;
+                            break;
+                        }
+                        n_spec_toks += slot.spec_i_batch.size();
+                    }
+                }
+                if (can_defer && n_spec_toks == (size_t) batch.view.size()) {
+                    deferred_all = true;
+                    for (const auto & slot : slots) {
+                        if (slot.state == SLOT_STATE_GENERATING && !slot.spec_i_batch.empty()) {
+                            const int32_t row0   = slot.spec_i_batch.front() - off;
+                            const int32_t n_rows = (int32_t) slot.spec_i_batch.size();
+                            if (!common_speculative_defer_verify(spec.get(), slot.id, batch.view, row0, n_rows)) {
+                                deferred_all = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!deferred_all) {
+                        for (const auto & slot : slots) {
+                            common_speculative_clear_deferred(spec.get(), slot.id);
+                        }
+                    }
+                }
+            }
+            if (!deferred_all) {
+                bool ok = true;
+                queue_tasks.yield_to_queue([&]() {
+                    ok = common_speculative_process(spec.get(), batch.view);
+                });
 
-            if (!ok) {
-                SRV_ERR("%s", "failed to process speculative batch\n");
+                if (!ok) {
+                    SRV_ERR("%s", "failed to process speculative batch\n");
 
-                // TODO: handle error
-                throw std::runtime_error("failed to process speculative batch");
+                    // TODO: handle error
+                    throw std::runtime_error("failed to process speculative batch");
+                }
             }
         }
 
@@ -4970,6 +5023,7 @@ private:
                         if (slot.ctx_dft) {
                             GGML_ASSERT(ckpt.load_dft(slot.ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
                         }
+                        common_speculative_clear_deferred(spec.get(), slot.id);
 
                         slot.mem.seq_rm(slot.id, ckpt.pos_max + 1, -1);
 

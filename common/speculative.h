@@ -89,6 +89,11 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
 // process the batch and update the internal state of the speculative context
 bool common_speculative_process(common_speculative * spec, const common_batch & batch);
 
+bool common_speculative_can_defer_verify   (const common_speculative * spec);
+bool common_speculative_defer_verify       (common_speculative * spec, llama_seq_id seq_id, const common_batch & batch, int32_t row0, int32_t n_rows);
+void common_speculative_mark_draft_pos0_kept(common_speculative * spec, llama_seq_id seq_id, llama_pos pos0);
+void common_speculative_clear_deferred     (common_speculative * spec, llama_seq_id seq_id);
+
 // generate drafts for the sequences specified with `common_speculative_get_draft_params`
 void common_speculative_draft(common_speculative * spec);
 

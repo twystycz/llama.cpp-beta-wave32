@@ -2008,7 +2008,17 @@ void ggml_cuda_mul_mat_vec_q(
         const int64_t s11 = src1->nb[1] / ts_src1;
         const int64_t s12 = src1->nb[2] / ts_src1;
         const int64_t s13 = src1->nb[3] / ts_src1;
-        quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
+        if (fusion && fusion->src1_sigmoid_gate) {
+            const ggml_tensor * g = fusion->src1_sigmoid_gate;
+            const size_t ts_g = ggml_type_size(g->type);
+            GGML_ASSERT(g->type == src1->type && ggml_are_same_shape(g, src1) && g->nb[0] == ts_g);
+            quantize_row_q8_1_sigmoid_mul_cuda(src1->data, g->data, src1->type, src1_q8_1.get(),
+                ne10, s11, s12, s13,
+                g->nb[1] / ts_g, g->nb[2] / ts_g, g->nb[3] / ts_g,
+                ne10_padded, ne11, ne12, ne13, stream);
+        } else {
+            quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
+        }
     }
 
     const int64_t s01 = src0->nb[1] / ts_src0;
