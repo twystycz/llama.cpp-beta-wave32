@@ -2,6 +2,7 @@
 #include "ggml-cuda/common.cuh"
 #include "ggml.h"
 #include "rope.cuh"
+#include "cpy-utils.cuh"
 
 struct rope_corr_dims {
     float v[2];
@@ -835,8 +836,13 @@ static __global__ void rms_norm_mul_rope_f32(
                 const float x1 = scale * xc[ix1] * mulc[fastmodulo(ix1, mul_ncols_packed)];
 
                 if (i0 >= n_dims) {
-                    dstc[ix0] = ggml_cuda_cast<D>(x0);
-                    dstc[ix1] = ggml_cuda_cast<D>(x1);
+                    if constexpr (std::is_same_v<D, block_q8_0>) {
+                        s_sum[ix0] = x0;
+                        s_sum[ix1] = x1;
+                    } else {
+                        dstc[ix0] = ggml_cuda_cast<D>(x0);
+                        dstc[ix1] = ggml_cuda_cast<D>(x1);
+                    }
                     continue;
                 }
 
@@ -849,11 +855,24 @@ static __global__ void rms_norm_mul_rope_f32(
                 float sin_theta;
                 rope_yarn<true>(theta_base/freq_factor, freq_scale, corr_dims, i0, ext_factor, attn_factor, cos_theta, sin_theta);
 
-                dstc[ix0] = ggml_cuda_cast<D>(x0*cos_theta - x1*sin_theta);
-                dstc[ix1] = ggml_cuda_cast<D>(x0*sin_theta + x1*cos_theta);
+                if constexpr (std::is_same_v<D, block_q8_0>) {
+                    s_sum[ix0] = x0*cos_theta - x1*sin_theta;
+                    s_sum[ix1] = x0*sin_theta + x1*cos_theta;
+                } else {
+                    dstc[ix0] = ggml_cuda_cast<D>(x0*cos_theta - x1*sin_theta);
+                    dstc[ix1] = ggml_cuda_cast<D>(x0*sin_theta + x1*cos_theta);
+                }
             }
 
-            if constexpr (block_size > WARP_SIZE) {
+            if constexpr (std::is_same_v<D, block_q8_0>) {
+                __syncthreads();
+                const int nblocks_q8 = ncols / QK8_0;
+                for (int ib = tid; ib < nblocks_q8; ib += block_size) {
+                    quantize_f32_q8_0_block(&s_sum[ib * QK8_0], &dstc[ib]);
+                }
+            }
+
+            if constexpr (block_size > WARP_SIZE || std::is_same_v<D, block_q8_0>) {
                 // sync is needed as we reuse s_sum across block_reduce invocations, see #26385
                 __syncthreads();
             }
@@ -895,7 +914,8 @@ static void rms_norm_mul_rope_cuda(
         constexpr int block_size = decltype(bs_tag)::value;
         constexpr bool supports_mrope = decltype(mrope_tag)::value;
         const dim3 block_dims(block_size, 1, 1);
-        const size_t shmem = block_size > WARP_SIZE ? 32 * sizeof(float) : 0;
+        const size_t shmem = std::max(block_size > WARP_SIZE ? 32 * sizeof(float) : (size_t) 0,
+            std::is_same_v<D, block_q8_0> ? (size_t) ncols * sizeof(float) : (size_t) 0);
         const ggml_cuda_kernel_launch_params launch_params = {blocks_num, block_dims, shmem, stream};
         if (freq_factors == nullptr) {
             ggml_cuda_kernel_launch(rms_norm_mul_rope_f32<block_size, false, D, supports_mrope>, launch_params,
@@ -1024,6 +1044,15 @@ void ggml_cuda_op_rms_norm_mul_rope_fused(ggml_backend_cuda_context & ctx,
     } else if (dst_type == GGML_TYPE_F16) {
         rms_norm_mul_rope_cuda((const float *) x_data, (half *) dst_d,
             x->ne[0], x->ne[1], x->ne[2], x->ne[3], s01, s02, s03, s1, s2, s3, eps,
+            (const float *) mul_src->data, mul_s01, mul_s02, mul_s03,
+            mul_src->ne[0], mul_src->ne[1], mul_src->ne[2], mul_src->ne[3],
+            n_dims, pos, freq_scale, freq_base, ext_factor, attn_factor, corr_dims,
+            freq_factors, sections, row_indices, set_rows_stride, is_neox, is_mrope, is_imrope, pre_scale, stream);
+    } else if (dst_type == GGML_TYPE_Q8_0) {
+        GGML_ASSERT(x->ne[0] % QK8_0 == 0 && x->ne[0] <= 1024);
+        const int64_t s1_q8 = x->ne[0] / QK8_0;
+        rms_norm_mul_rope_cuda((const float *) x_data, (block_q8_0 *) dst_d,
+            x->ne[0], x->ne[1], x->ne[2], x->ne[3], s01, s02, s03, s1_q8, s2, s3, eps,
             (const float *) mul_src->data, mul_s01, mul_s02, mul_s03,
             mul_src->ne[0], mul_src->ne[1], mul_src->ne[2], mul_src->ne[3],
             n_dims, pos, freq_scale, freq_base, ext_factor, attn_factor, corr_dims,
