@@ -1,105 +1,94 @@
-# llama.cpp
-
-![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
-
 <div align="center">
 
-<b>LLM inference in C/C++</b>
+![llama.cpp beta-wave32](docs/assets/banner-wave32.svg)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/github/v/release/ggml-org/llama.cpp?color=brightgreen)](https://github.com/ggml-org/llama.cpp/releases?q=tag:v1)
-[![Nightly](https://img.shields.io/github/v/release/ggml-org/llama.cpp?label=nightly&filter=b*&color=orange)](https://github.com/ggml-org/llama.cpp/releases?q=b)
-[![Server](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/server.yml?label=Server)](https://github.com/ggml-org/llama.cpp/actions/workflows/server.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/docker.yml?label=Docker)](https://github.com/ggml-org/llama.cpp/actions/workflows/docker.yml)
-[![Winget](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/winget.yml?label=Winget)](https://github.com/ggml-org/llama.cpp/actions/workflows/winget.yml)
+[![Beta Release](https://img.shields.io/badge/release-v0.1--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.1-beta-wave32)
+[![Target GPU](https://img.shields.io/badge/AMD_RDNA_3-gfx1100_Wave32-f97316?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
+[![ROCm](https://img.shields.io/badge/ROCm-6.4_HIP-0f172a?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 
-[v1.0.0](https://huggingface.co/blog/ggml-org/llama-cpp-v1) / [ggml](https://github.com/ggml-org/ggml) / [ops](https://github.com/ggml-org/llama.cpp/blob/master/docs/ops.md) / [maintainer PRs](https://github.com/ggml-org/llama.cpp/pulls?q=is%3Apr%20is%3Aopen%20draft%3AFalse%20(author%3Asanmai%20OR%20author%3Argerganov%20OR%20author%3AKitaitiMakoto%20OR%20author%3Adanbev%20OR%20author%3Aaldehir%20OR%20author%3Amax-krasnyansky%20OR%20author%3ACISC%20OR%20author%3Aggerganov%20OR%20author%3Aam17an%20OR%20author%3Ajhen0409%20OR%20author%3Abartowski1182%20OR%20author%3Anikwen%20OR%20author%3Ahipudding%20OR%20author%3Aravi9%20OR%20author%3AServeurpersoCom%20OR%20author%3Athelittlefireman%20OR%20author%3Apwilkin%20OR%20author%3Areeselevine%20OR%20author%3Angxson%20OR%20author%3Ajeffbolznv%20OR%20author%3Amarty1885%20OR%20author%3A0cc4m%20OR%20author%3ATitaniumtown%20OR%20author%3Aangt%20OR%20author%3AIMbackK%20OR%20author%3Aarthw%20OR%20author%3AJohannesGaessler%20OR%20author%3AORippler%20OR%20author%3Aruixiang63%20OR%20author%3Axctan%20OR%20author%3AmasterFoad%20OR%20author%3Aallozaur%20OR%20author%3AAndreas-Krebbel%20OR%20author%3Ayomaytk%20OR%20author%3Aaendk%20OR%20author%3Awine99%20OR%20author%3Agaugarg-nv%20OR%20author%3Ataronaeo%20OR%20author%3Aforforever73%20OR%20author%3Achaxu01%20OR%20author%3Alhez%20OR%20author%3AAlekseiNikiforovIBM%20OR%20author%3Anetrunnereve%20OR%20author%3Afairydreaming%20OR%20author%3Aynankani%20OR%20author%3Aanujj)%20sort%3Aupdated-desc) / [dev stats](https://github.com/ggml-org/llama.cpp-dev) / [lib llama API](https://github.com/ggml-org/llama.cpp/issues/9289) / [llama-server REST API](https://github.com/ggml-org/llama.cpp/issues/9291)
+**Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github.com/ggml-org/llama.cpp)** — tuned for **Qwen4-35B-A3B** (MoE + Gated DeltaNet + QSA) on a single **RX 7900 XTX (24 GB)** under Windows 11.
 
 </div>
 
-## Description
+---
 
-The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - locally and in the cloud.
+## Performance Overview
 
-The `llama.cpp` project is built on top of the [ggml](https://github.com/ggml-org/ggml) library.
+![Verified Benchmarks on RX 7900 XTX](docs/assets/benchmarks-wave32.svg)
 
-> **RDNA 3 (`gfx1100`) Beta Branch (`beta-wave32`):** Experimental Wave32 ROCm/HIP optimizations for Qwen4-35B-A3B on AMD RX 7900 XTX (`4,488 tok/s pp2048`, `137+ tok/s tg128`, `174–183 tok/s draft-mtp`). See [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for verified benchmarks, recommended Windows/HIP CLI flags, and known beta caveats.
+| Workload | Configuration | Result |
+| :--- | :--- | :--- |
+| **Prefill (`pp2048`)** | `-b 2048 -ub 2048 -lm dio -lzm on` | **`4,487.68 ± 23.64 tok/s`** |
+| **Prefill (`pp512`)** | `-b 2048 -ub 2048 -lm dio -lzm on` | **`3,186.90 ± 59.79 tok/s`** |
+| **Raw Decode (`tg128`)** | `-lm auto --prio 2 --poll 100` | **`137.96 ± 0.53 tok/s`** *(137.23 on `f2f7446`)* |
+| **Speculative (`draft-mtp`)** | `n_max=2`, `--backend-sampling -ctkd f16 -ctvd f16 --prio 2 --poll 100` | **`183.2 tok/s`** *(`174.1 tok/s` default prio)* |
+| **Kernel Fusion Suite** | `test-backend-ops test -o MUL_MAT_FUSION` | **`1955/1955` passed** (`ROCm0: OK`) |
 
-## Quick start
+*Tested with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`.*
 
-A few options to get `llama.cpp` installed on your machine:
+---
 
-```bash
-# curl
-curl -LsSf https://llama.app/install.sh | sh
+## Architecture & Key Changes
 
-# powershell
-irm https://llama.app/install.ps1 | iex
+```mermaid
+flowchart LR
+    P["Prompt Prefill (pp2048)"] --> P1["GDN WMMA #pragma unroll 1\n(eliminates 265-VGPR spill)"]
+    P --> P2["Q3_K MMQ gate+up+GLU Fusion\n(mmq.cuh / fusion.cu)"]
+    D["Token Decode (tg128)"] --> D1["Paired-Row K=512 MMVQ\n& Multi-Token MoE"]
+    D --> D2["BF16 128-bit Vec + NT Loads\n(Infinity Cache)"]
+    D --> D3["2-Stage Argmax + top_k(1)\nFast Path"]
+    S["Speculative (draft-mtp)"] --> S1["Deferred MTP Verify\n(speculative.cpp / server-context)"]
 ```
 
-- Visit https://llama.app and follow the instructions
-- Run with Docker - see our [Docker documentation](docs/docker.md)
-- Download pre-built binaries from the [releases page](https://github.com/ggml-org/llama.cpp/releases)
-- Build from source by cloning this repository - check out [our build guide](docs/build.md)
+| Area | Files | What Changed |
+| :--- | :--- | :--- |
+| **GDN Prefill** | [gated-delta-net-mma.cu](ggml/src/ggml-cuda/gated-delta-net-mma.cu) | Added `#pragma unroll 1` under `GGML_USE_HIP` in `product<K>` to eliminate the 265-VGPR register spill. |
+| **Q3_K MMQ Fusion** | [mmq.cuh](ggml/src/ggml-cuda/mmq.cuh), [mmq-load-tiles.cuh](ggml/src/ggml-cuda/mmq-load-tiles.cuh), [fusion.cu](ggml/src/ggml-cuda/fusion.cu) | Fused `Q3_K` `MUL_MAT` / `MUL_MAT_ID` gate + up + SwiGLU passes inside AMD WMMA MMQ. |
+| **Wave32 Decode** | [mmvq.cu](ggml/src/ggml-cuda/mmvq.cu), [mmvf.cu](ggml/src/ggml-cuda/mmvf.cu), [vecdotq.cuh](ggml/src/ggml-cuda/vecdotq.cuh) | Paired-row `K=512` `halve_iters`, 128-bit (`uint4`) BF16 decode, `small_k` tuning, and Infinity Cache NT loads. |
+| **Sampling / MTP** | [argmax.cu](ggml/src/ggml-cuda/argmax.cu), [top-k.cu](ggml/src/ggml-cuda/top-k.cu), [common/speculative.cpp](common/speculative.cpp), [tools/server/server-context.cpp](tools/server/server-context.cpp) | 2-stage parallel vocab argmax, `top_k(1)` fast path, and deferred MTP verification catch-up. |
 
-Once installed:
+---
 
-```sh
-# Download and run a model directly from Hugging Face
-llama cli -hf ggml-org/Qwen3.5-0.8B-GGUF
+## Quick Start (RX 7900 XTX · Windows HIP)
 
-# Launch OpenAI-compatible API server
-llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
+### Option A: Prebuilt Windows Binaries
+Download `llama-beta-wave32-win-gfx1100.zip` from the [v0.1-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.1-beta-wave32).
+- Requires **AMD HIP SDK 6.4** runtime (`amdhip64_6.dll`, `hipblas.dll`) on `PATH`.
+- `ggml-cpu.dll` was built with `-march=native` (AVX2); `ggml-hip.dll` targets `gfx1100` only.
+
+### Option B: Build from Source
+```powershell
+cmake -B build-gfx1100 -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ `
+  -DGGML_HIP=ON -DGPU_TARGETS=gfx1100
+cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 ```
 
-<table align="center">
-    <tr>
-        <td align="center" width=50%>
-            <img width="1310" height="888" alt="VLM session with `llama cli`" src="https://github.com/user-attachments/assets/88726b48-1713-48aa-a525-95a02e78afc4" />
-            <i>VLM session with <b>llama cli</b></i>
-        </td>
-        <td align="center">
-            <img width="1392" height="958" alt="Llama Chat, the built-in chat app, against `llama serve` running Qwen 3.6" src="https://github.com/user-attachments/assets/b402f972-2e32-4def-8771-8d849f08cf2e" />
-            <i>Llama Chat, the built-in chat app, against <b>llama serve</b></i>
-        </td>
-    </tr>
-<table>
+### Recommended Launch Command (`draft-mtp`)
+```powershell
+.\build-gfx1100\bin\llama-cli.exe `
+  -m <Qwen4-35B-A3B-Heretic-Q3_K_M.gguf> `
+  -md <mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf> `
+  -ot "per_layer_token_embd=CPU" -ngl 99 -ngld 99 `
+  -fa 1 -ctk q8_0 -ctv q8_0 -ctkd f16 -ctvd f16 `
+  -c 8192 --ctx-checkpoints 0 -b 2048 -ub 2048 `
+  -lm auto --prio 2 --poll 100 `
+  --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 `
+  -p "Explain RDNA 3 Wave32 scheduling:"
+```
 
-## Documentation
+- **Always use `--prio 2 --poll 100`** on Windows for decode/benchmarks (prevents scheduler/DPM drops to `110–128 tok/s`).
+- **Use `-lm auto`** for decode, CPU PLE, and `>=32K` context; reserve **`-lm dio`** for isolated `d=0` prefill benchmarks.
+- **Keep `-ctkd f16 -ctvd f16`** for `draft-mtp` (`q4_0` draft KV causes NaN draft probabilities on HIP).
 
-#### Tools
+---
 
-- [cli](tools/cli/README.md)
-- [completion](tools/completion/README.md)
-- [server](tools/server/README.md)
-- [Text-to-speech (TTS) models](docs/multimodal/tts.md)
-- [GBNF grammars](grammars/README.md)
+## Caveats & Roadmap
 
-#### Development
+- **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details and `GGML_HIP_NO_*` runtime kill switches.
+- **Test Status:** `test-backend-ops -o MUL_MAT_FUSION` passes (`1955/1955`); `test-qwen4-hip-kernels` still has inherited strict `1e-3` tolerance diffs on older quant/multi-slot checks.
+- **Next Targets:** `ctx_dft` `Q6_K` `output.weight` optimization (`190–200+ tok/s` MTP), `140+ tok/s` raw decode, `4,500+ tok/s` prefill, and `64K`/`224K` long-context re-verification.
 
-- [How to build](docs/build.md)
-- [Running on Docker](docs/docker.md)
-- [Build on Android](docs/android.md)
-- [Multi-GPU usage](docs/multi-gpu.md)
-- [Performance troubleshooting](docs/development/token_generation_performance_tips.md)
-- [GGML tips & tricks](https://github.com/ggml-org/llama.cpp/wiki/GGML-Tips-&-Tricks)
-- [XCFramework](docs/xcframework.md)
-- [Completions](docs/completions.md)
-- [Models](docs/models.md)
-- [Release process](docs/release.md)
-
-## Contributing
-
-- Contributors can open PRs
-- Collaborators will be invited based on contributions
-- Maintainers can push to branches in the `llama.cpp` repo and merge PRs into the `master` branch
-- Any help with managing issues, PRs and projects is very appreciated!
-- Read the [CONTRIBUTING.md](CONTRIBUTING.md) for more information
-
-## Acknowledgements
-
-- [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) - Single-header HTTP server, used by `llama-server` - MIT license
-- [nothings/stb](https://github.com/nothings/stb) - Single-header image format decoder, used by multimodal subsystem - Public domain
-- [nlohmann/json](https://github.com/nlohmann/json) - Single-header JSON library, used by various tools/examples - MIT License
-- [mackron/miniaudio](https://github.com/mackron/miniaudio) - Single-header audio format decoder, used by multimodal subsystem - Public domain
-- [sheredom/subprocess.h](https://github.com/sheredom/subprocess.h) - Single-header process launching solution for C and C++ - Public domain
+Upstream documentation: [docs/build.md](docs/build.md) · [tools/server/README.md](tools/server/README.md) · [LICENSE](LICENSE)

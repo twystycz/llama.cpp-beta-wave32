@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 310" width="1000" height="310" role="img" aria-label="RX 7900 XTX Verified Benchmarks Chart">
+  <defs>
+    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="barWarm" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f97316"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="barRed" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#dc2626"/>
+      <stop offset="100%" stop-color="#f97316"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1000" height="310" rx="14" fill="url(#cardBg)" stroke="#263042"/>
+  <text x="28" y="34" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="17" font-weight="700" fill="#f8fafc">
+    Verified Throughput · RX 7900 XTX (Qwen4-35B-A3B-Heretic Q3_K_M, Q8_0 KV)
+  </text>
+  <text x="28" y="54" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="12" fill="#94a3b8">
+    Windows 11 · ROCm 6.4 HIP · -ngl 99 -fa 1 -b 2048 -ub 2048 -ot per_layer_token_embd=CPU
+  </text>
+
+  <!-- Left Panel: Prompt Ingestion -->
+  <rect x="28" y="72" width="460" height="214" rx="10" fill="#0b0f17" stroke="#1e293b"/>
+  <text x="48" y="98" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">Prompt Ingestion (Prefill, -lm dio)</text>
+
+  <!-- pp2048 -->
+  <text x="48" y="132" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">pp2048 (d=0)</text>
+  <rect x="48" y="140" width="380" height="24" rx="6" fill="#1e293b"/>
+  <rect x="48" y="140" width="340" height="24" rx="6" fill="url(#barWarm)"/>
+  <text x="396" y="157" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#fbbf24">4,487.7</text>
+
+  <!-- pp512 -->
+  <text x="48" y="196" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">pp512 (d=0)</text>
+  <rect x="48" y="204" width="380" height="24" rx="6" fill="#1e293b"/>
+  <rect x="48" y="204" width="241" height="24" rx="6" fill="url(#barWarm)" opacity="0.85"/>
+  <text x="298" y="221" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#fde68a">3,186.9</text>
+
+  <text x="48" y="264" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="11" fill="#64748b">
+    Scale: 0 to 5,000 tok/s · Q3_K MMQ gate+up+GLU fusion + spill-free GDN WMMA
+  </text>
+
+  <!-- Right Panel: Token Generation -->
+  <rect x="512" y="72" width="460" height="214" rx="10" fill="#0b0f17" stroke="#1e293b"/>
+  <text x="532" y="98" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">Token Generation (Decode, -lm auto --prio 2 --poll 100)</text>
+
+  <!-- draft-mtp -->
+  <text x="532" y="132" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">draft-mtp (n_max=2)</text>
+  <rect x="532" y="140" width="380" height="24" rx="6" fill="#1e293b"/>
+  <rect x="532" y="140" width="348" height="24" rx="6" fill="url(#barRed)"/>
+  <text x="888" y="157" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#f87171">183.2</text>
+
+  <!-- tg128 -->
+  <text x="532" y="196" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">tg128 (raw decode)</text>
+  <rect x="532" y="204" width="380" height="24" rx="6" fill="#1e293b"/>
+  <rect x="532" y="204" width="262" height="24" rx="6" fill="url(#barRed)" opacity="0.85"/>
+  <text x="802" y="221" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#fca5a5">138.0</text>
+
+  <text x="532" y="264" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="11" fill="#64748b">
+    Scale: 0 to 200 tok/s · Paired K=512 Wave32 + NT loads + deferred MTP (-ctkd/v f16)
+  </text>
+</svg>
