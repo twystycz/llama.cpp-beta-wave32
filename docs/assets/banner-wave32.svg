@@ -1,145 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" role="img" aria-label="llama.cpp beta-wave32 RDNA 3 gfx1100">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-label="llama.cpp beta-wave32 RDNA 3 gfx1100">
   <defs>
-    <linearGradient id="baseBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b0d13"/>
-      <stop offset="50%" stop-color="#111520"/>
-      <stop offset="100%" stop-color="#191118"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b0b0e"/>
+      <stop offset="100%" stop-color="#131317"/>
     </linearGradient>
-    <radialGradient id="crimsonAura" cx="78%" cy="35%" r="55%">
-      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.24"/>
-      <stop offset="45%" stop-color="#f97316" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#0b0d13" stop-opacity="0"/>
+    <radialGradient id="subtleGlow" cx="85%" cy="20%" r="55%">
+      <stop offset="0%" stop-color="#ff453a" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0b0b0e" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="glassSurface" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.07"/>
-      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.025"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.22"/>
-    </linearGradient>
-    <linearGradient id="glassRim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
-      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#ef4444" stop-opacity="0.18"/>
-    </linearGradient>
-    <linearGradient id="accentMetal" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f87171"/>
-      <stop offset="50%" stop-color="#ef4444"/>
-      <stop offset="100%" stop-color="#d97706"/>
-    </linearGradient>
-    <filter id="cardShadow" x="-10%" y="-15%" width="120%" height="140%">
-      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.55"/>
-    </filter>
-    <filter id="softGrain" x="0%" y="0%" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="19" result="n"/>
-      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.028 0" in="n" result="g"/>
-      <feBlend in="SourceGraphic" in2="g" mode="screen"/>
-    </filter>
   </defs>
 
-  <!-- Base + Grain -->
-  <g filter="url(#softGrain)">
-    <rect width="1200" height="260" rx="16" fill="url(#baseBg)"/>
-    <rect width="1200" height="260" rx="16" fill="url(#crimsonAura)"/>
-  </g>
+  <rect width="1200" height="240" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="240" rx="20" fill="url(#subtleGlow)"/>
+  <rect x="0.5" y="0.5" width="1199" height="239" rx="19.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
 
-  <!-- Low-Poly Faceted Polymorphic Mesh -->
-  <g stroke="#ffffff" stroke-opacity="0.045" stroke-width="1">
-    <polygon points="680,0 860,0 770,115" fill="#ffffff" fill-opacity="0.015"/>
-    <polygon points="860,0 1050,0 940,105" fill="#ef4444" fill-opacity="0.04"/>
-    <polygon points="1050,0 1200,0 1200,130 940,105" fill="#ffffff" fill-opacity="0.025"/>
-    <polygon points="770,115 940,105 840,260 660,260" fill="#000000" fill-opacity="0.16"/>
-    <polygon points="940,105 1200,130 1060,260 840,260" fill="#ef4444" fill-opacity="0.035"/>
-    <polygon points="1200,130 1200,260 1060,260" fill="#000000" fill-opacity="0.22"/>
-    <polygon points="0,180 180,260 0,260" fill="#ffffff" fill-opacity="0.015"/>
-  </g>
-
-  <!-- Outer bevel rim -->
-  <rect x="0.75" y="0.75" width="1198.5" height="258.5" rx="15.5" fill="none" stroke="url(#glassRim)" stroke-width="1.2"/>
-
-  <!-- Tactile raised spine -->
-  <rect x="40" y="38" width="5" height="184" rx="2.5" fill="url(#accentMetal)"/>
-
-  <!-- Top metadata -->
-  <text x="64" y="54" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#a1a1aa" letter-spacing="1.6">
-    AMD RDNA 3  ·  GFX1100  ·  ROCM 6.4 HIP
+  <!-- Eyebrow -->
+  <text x="56" y="54" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#86868b" letter-spacing="0.4">
+    AMD RDNA 3 · gfx1100 · ROCm 6.4
   </text>
 
   <!-- Title -->
-  <text x="64" y="106" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="300" fill="#e4e4e7" letter-spacing="-1">
-    llama.cpp <tspan font-weight="700" fill="#ffffff">beta-wave32</tspan>
-  </text>
-  <text x="64" y="136" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="15.5" fill="#94a3b8">
-    Wave32 MMQ fusion, spill-free GDN WMMA &amp; deferred MTP for Qwen4-35B-A3B on RX 7900 XTX
+  <text x="56" y="102" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="600" fill="#f5f5f7" letter-spacing="-1">
+    llama.cpp <tspan font-weight="400" fill="#a1a1a6">beta-wave32</tspan>
   </text>
 
-  <!-- Polymorphic Glass Metric Cards -->
-  <g transform="translate(64, 158)" filter="url(#cardShadow)">
-    <rect width="208" height="64" rx="12" fill="#0e1118" fill-opacity="0.78"/>
-    <rect width="208" height="64" rx="12" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
-    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">PREFILL · PP2048</text>
-    <text x="16" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#fbbf24">4,487.7 <tspan font-size="11.5" font-weight="400" fill="#71717a">tok/s</tspan></text>
+  <!-- Subtitle -->
+  <text x="56" y="134" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#86868b">
+    Wave32 HIP kernels and speculative decoding for Qwen4-35B-A3B on RX 7900 XTX.
+  </text>
+
+  <!-- Clean 3-stat strip on the right -->
+  <g transform="translate(56, 166)">
+    <text x="0" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Prefill (pp2048)</text>
+    <text x="0" y="38" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">4,487.7 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
+
+    <text x="220" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Raw Decode (tg128)</text>
+    <text x="220" y="38" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">138.0 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
+
+    <text x="440" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Speculative (draft-mtp)</text>
+    <text x="440" y="38" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#ff453a">183.2 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
   </g>
 
-  <g transform="translate(288, 158)" filter="url(#cardShadow)">
-    <rect width="208" height="64" rx="12" fill="#0e1118" fill-opacity="0.78"/>
-    <rect width="208" height="64" rx="12" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
-    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">RAW DECODE · TG128</text>
-    <text x="16" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#f4f4f5">138.0 <tspan font-size="11.5" font-weight="400" fill="#71717a">tok/s</tspan></text>
-  </g>
-
-  <g transform="translate(512, 158)" filter="url(#cardShadow)">
-    <rect width="224" height="64" rx="12" fill="#0e1118" fill-opacity="0.78"/>
-    <rect width="224" height="64" rx="12" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
-    <text x="16" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#71717a" letter-spacing="0.8">DRAFT-MTP · N_MAX=2</text>
-    <text x="16" y="48" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#f87171">183.2 <tspan font-size="11.5" font-weight="400" fill="#71717a">tok/s</tspan></text>
-  </g>
-
-  <!-- Right Glassmorphic SIMD32 Module -->
-  <g transform="translate(818, 38)" filter="url(#cardShadow)">
-    <rect width="342" height="184" rx="14" fill="#0d1017" fill-opacity="0.82"/>
-    <rect width="342" height="184" rx="14" fill="url(#glassSurface)" stroke="url(#glassRim)" stroke-width="1"/>
-    <text x="20" y="29" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#a1a1aa" letter-spacing="1">SIMD32 // EXECUTION UNIT</text>
-    <text x="322" y="29" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#f87171">GFX1100</text>
-    <line x1="20" y1="40" x2="322" y2="40" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
-
-    <!-- Recessed neu-well for 32 lanes -->
-    <rect x="20" y="52" width="302" height="70" rx="8" fill="#07090d" stroke="#ffffff" stroke-opacity="0.05"/>
-    <g transform="translate(30, 62)">
-      <rect x="0"   y="0" width="14" height="22" rx="3" fill="#ef4444"/>
-      <rect x="18"  y="0" width="14" height="22" rx="3" fill="#ef4444"/>
-      <rect x="36"  y="0" width="14" height="22" rx="3" fill="#ef4444"/>
-      <rect x="54"  y="0" width="14" height="22" rx="3" fill="#ef4444"/>
-      <rect x="74"  y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
-      <rect x="92"  y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
-      <rect x="110" y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
-      <rect x="128" y="0" width="14" height="22" rx="3" fill="#f43f5e"/>
-      <rect x="148" y="0" width="14" height="22" rx="3" fill="#f97316"/>
-      <rect x="166" y="0" width="14" height="22" rx="3" fill="#f97316"/>
-      <rect x="184" y="0" width="14" height="22" rx="3" fill="#f97316"/>
-      <rect x="202" y="0" width="14" height="22" rx="3" fill="#f97316"/>
-      <rect x="222" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
-      <rect x="240" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
-      <rect x="258" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
-      <rect x="276" y="0" width="14" height="22" rx="3" fill="#f59e0b"/>
-
-      <rect x="0"   y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
-      <rect x="18"  y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
-      <rect x="36"  y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
-      <rect x="54"  y="28" width="14" height="22" rx="3" fill="#ef4444" fill-opacity="0.45"/>
-      <rect x="74"  y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
-      <rect x="92"  y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
-      <rect x="110" y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
-      <rect x="128" y="28" width="14" height="22" rx="3" fill="#f43f5e" fill-opacity="0.42"/>
-      <rect x="148" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
-      <rect x="166" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
-      <rect x="184" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
-      <rect x="202" y="28" width="14" height="22" rx="3" fill="#f97316" fill-opacity="0.42"/>
-      <rect x="222" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
-      <rect x="240" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
-      <rect x="258" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
-      <rect x="276" y="28" width="14" height="22" rx="3" fill="#f59e0b" fill-opacity="0.42"/>
-    </g>
-
-    <text x="20" y="146" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#e4e4e7">MMQ_FUSE · GDN_WMMA · SLC_NT</text>
-    <text x="20" y="166" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#71717a">96 CU · 96 MiB IC · 24 GiB GDDR6</text>
+  <!-- Minimalist Wave32 indicator on right -->
+  <g transform="translate(952, 76)">
+    <rect width="192" height="88" rx="14" fill="#18181c" stroke="#ffffff" stroke-opacity="0.09"/>
+    <text x="20" y="30" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#86868b">Wave32 · 24 GB</text>
+    <text x="20" y="58" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="20" font-weight="600" fill="#f5f5f7">RX 7900 XTX</text>
+    <circle cx="164" cy="26" r="4" fill="#ff453a"/>
   </g>
 </svg>
