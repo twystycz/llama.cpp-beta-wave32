@@ -1,64 +1,109 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 310" width="1000" height="310" role="img" aria-label="RX 7900 XTX Verified Benchmarks Chart">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 300" width="1040" height="300" role="img" aria-label="RX 7900 XTX Verified Throughput">
   <defs>
-    <linearGradient id="cardBg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0d1117"/>
-      <stop offset="100%" stop-color="#111827"/>
+    <linearGradient id="bgCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#090a0d"/>
+      <stop offset="100%" stop-color="#101217"/>
     </linearGradient>
-    <linearGradient id="barWarm" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#f97316"/>
-      <stop offset="100%" stop-color="#fbbf24"/>
+    <linearGradient id="barGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b45309"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
     </linearGradient>
-    <linearGradient id="barRed" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#dc2626"/>
-      <stop offset="100%" stop-color="#f97316"/>
+    <linearGradient id="barCrimson" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#991b1b"/>
+      <stop offset="100%" stop-color="#ef4444"/>
     </linearGradient>
+    <pattern id="panelGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#ffffff" stroke-opacity="0.02" stroke-width="1"/>
+    </pattern>
+    <filter id="grain" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="11" result="noise"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.03 0" in="noise" result="g"/>
+      <feBlend in="SourceGraphic" in2="g" mode="screen"/>
+    </filter>
   </defs>
 
-  <rect width="1000" height="310" rx="14" fill="url(#cardBg)" stroke="#263042"/>
-  <text x="28" y="34" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="17" font-weight="700" fill="#f8fafc">
-    Verified Throughput · RX 7900 XTX (Qwen4-35B-A3B-Heretic Q3_K_M, Q8_0 KV)
+  <g filter="url(#grain)">
+    <rect width="1040" height="300" rx="12" fill="url(#bgCard)"/>
+    <rect width="1040" height="300" rx="12" fill="url(#panelGrid)"/>
+  </g>
+  <rect x="0.5" y="0.5" width="1039" height="299" rx="12" fill="none" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Header -->
+  <text x="28" y="34" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#f4f4f5">
+    Verified Throughput · RX 7900 XTX (Qwen4-35B-A3B-Heretic Q3_K_M)
   </text>
-  <text x="28" y="54" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="12" fill="#94a3b8">
-    Windows 11 · ROCm 6.4 HIP · -ngl 99 -fa 1 -b 2048 -ub 2048 -ot per_layer_token_embd=CPU
+  <text x="1012" y="34" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#71717a">
+    WIN11 · ROCM 6.4 HIP · Q8_0 KV · FA=1
   </text>
+  <line x1="28" y1="48" x2="1012" y2="48" stroke="#27272a" stroke-width="1"/>
 
-  <!-- Left Panel: Prompt Ingestion -->
-  <rect x="28" y="72" width="460" height="214" rx="10" fill="#0b0f17" stroke="#1e293b"/>
-  <text x="48" y="98" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">Prompt Ingestion (Prefill, -lm dio)</text>
+  <!-- LEFT PANEL: Prompt Ingestion (x: 28..504, width=476) -->
+  <g transform="translate(28, 66)">
+    <rect width="476" height="206" rx="8" fill="#0d0f14" stroke="#27272a"/>
+    <text x="20" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#a1a1aa" letter-spacing="0.8">
+      PROMPT INGESTION · -LM DIO
+    </text>
+    <text x="456" y="28" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#71717a">
+      TOK/S
+    </text>
 
-  <!-- pp2048 -->
-  <text x="48" y="132" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">pp2048 (d=0)</text>
-  <rect x="48" y="140" width="380" height="24" rx="6" fill="#1e293b"/>
-  <rect x="48" y="140" width="340" height="24" rx="6" fill="url(#barWarm)"/>
-  <text x="396" y="157" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#fbbf24">4,487.7</text>
+    <!-- Vertical scale guides for track x=20..340 (width=320, max=5000) -->
+    <g stroke="#1f222a" stroke-width="1" stroke-dasharray="2,3">
+      <line x1="148" y1="54" x2="148" y2="162"/>
+      <line x1="276" y1="54" x2="276" y2="162"/>
+      <line x1="340" y1="54" x2="340" y2="162"/>
+    </g>
 
-  <!-- pp512 -->
-  <text x="48" y="196" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">pp512 (d=0)</text>
-  <rect x="48" y="204" width="380" height="24" rx="6" fill="#1e293b"/>
-  <rect x="48" y="204" width="241" height="24" rx="6" fill="url(#barWarm)" opacity="0.85"/>
-  <text x="298" y="221" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#fde68a">3,186.9</text>
+    <!-- Row 1: pp2048 (4487.7 / 5000 * 320 = 287.2) -->
+    <text x="20" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#e4e4e7">pp2048 (d=0)</text>
+    <rect x="20" y="76" width="320" height="22" rx="3" fill="#181a20"/>
+    <rect x="20" y="76" width="287" height="22" rx="3" fill="url(#barGold)"/>
+    <text x="456" y="92" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#fbbf24">4,487.7</text>
 
-  <text x="48" y="264" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="11" fill="#64748b">
-    Scale: 0 to 5,000 tok/s · Q3_K MMQ gate+up+GLU fusion + spill-free GDN WMMA
-  </text>
+    <!-- Row 2: pp512 (3186.9 / 5000 * 320 = 204.0) -->
+    <text x="20" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#e4e4e7">pp512 (d=0)</text>
+    <rect x="20" y="136" width="320" height="22" rx="3" fill="#181a20"/>
+    <rect x="20" y="136" width="204" height="22" rx="3" fill="url(#barGold)" fill-opacity="0.78"/>
+    <text x="456" y="152" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#e4e4e7">3,186.9</text>
 
-  <!-- Right Panel: Token Generation -->
-  <rect x="512" y="72" width="460" height="214" rx="10" fill="#0b0f17" stroke="#1e293b"/>
-  <text x="532" y="98" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">Token Generation (Decode, -lm auto --prio 2 --poll 100)</text>
+    <!-- Scale ticks -->
+    <text x="20"  y="184" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">0</text>
+    <text x="148" y="184" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">2K</text>
+    <text x="276" y="184" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">4K</text>
+    <text x="340" y="184" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">5K</text>
+  </g>
 
-  <!-- draft-mtp -->
-  <text x="532" y="132" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">draft-mtp (n_max=2)</text>
-  <rect x="532" y="140" width="380" height="24" rx="6" fill="#1e293b"/>
-  <rect x="532" y="140" width="348" height="24" rx="6" fill="url(#barRed)"/>
-  <text x="888" y="157" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#f87171">183.2</text>
+  <!-- RIGHT PANEL: Token Generation (x: 536..1012, width=476) -->
+  <g transform="translate(536, 66)">
+    <rect width="476" height="206" rx="8" fill="#0d0f14" stroke="#27272a"/>
+    <text x="20" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#a1a1aa" letter-spacing="0.8">
+      GENERATION · --PRIO 2 --POLL 100
+    </text>
+    <text x="456" y="28" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#71717a">
+      TOK/S
+    </text>
 
-  <!-- tg128 -->
-  <text x="532" y="196" font-family="Consolas, monospace" font-size="13" fill="#cbd5e1">tg128 (raw decode)</text>
-  <rect x="532" y="204" width="380" height="24" rx="6" fill="#1e293b"/>
-  <rect x="532" y="204" width="262" height="24" rx="6" fill="url(#barRed)" opacity="0.85"/>
-  <text x="802" y="221" font-family="Consolas, monospace" font-size="13" font-weight="700" fill="#fca5a5">138.0</text>
+    <!-- Vertical scale guides for track x=20..340 (width=320, max=200) -->
+    <g stroke="#1f222a" stroke-width="1" stroke-dasharray="2,3">
+      <line x1="180" y1="54" x2="180" y2="162"/>
+      <line x1="340" y1="54" x2="340" y2="162"/>
+    </g>
 
-  <text x="532" y="264" font-family="Segoe UI, Inter, system-ui, sans-serif" font-size="11" fill="#64748b">
-    Scale: 0 to 200 tok/s · Paired K=512 Wave32 + NT loads + deferred MTP (-ctkd/v f16)
-  </text>
+    <!-- Row 1: draft-mtp (183.2 / 200 * 320 = 293.1) -->
+    <text x="20" y="68" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#e4e4e7">draft-mtp (n_max=2)</text>
+    <rect x="20" y="76" width="320" height="22" rx="3" fill="#181a20"/>
+    <rect x="20" y="76" width="293" height="22" rx="3" fill="url(#barCrimson)"/>
+    <text x="456" y="92" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#f87171">183.2</text>
+
+    <!-- Row 2: tg128 (138.0 / 200 * 320 = 220.8) -->
+    <text x="20" y="128" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" fill="#e4e4e7">tg128 (raw decode)</text>
+    <rect x="20" y="136" width="320" height="22" rx="3" fill="#181a20"/>
+    <rect x="20" y="136" width="221" height="22" rx="3" fill="url(#barCrimson)" fill-opacity="0.78"/>
+    <text x="456" y="152" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#e4e4e7">138.0</text>
+
+    <!-- Scale ticks -->
+    <text x="20"  y="184" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">0</text>
+    <text x="180" y="184" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">100</text>
+    <text x="340" y="184" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#52525b">200</text>
+  </g>
 </svg>
