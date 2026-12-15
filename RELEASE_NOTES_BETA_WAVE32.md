@@ -26,9 +26,11 @@ Custom RDNA 3 (`gfx1100`) Wave32 fork of `llama.cpp` tuned for high-throughput M
 > **Common Flags:** `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`
 
 ```text
-PREFILL (d=0, -lm dio -t 8)
-pp2048  ████████████████████████████████████░░░░  4,532.9 tok/s  (+45.2 vs v0.1)
-pp512   ██████████████████████████░░░░░░░░░░░░░░  3,207.7 tok/s  (+20.8 vs v0.1)
+PREFILL (d=0 -> 128K, -b 2048 -ub 2048)
+pp2048 d=0   ████████████████████████████████████░░░░  4,532.9 tok/s  (4,556.0 @ -r 3)
+pp2048 @ 64K ████████████████████████████░░░░░░░░░░░░  3,521.6 tok/s  (-lm auto, warmed)
+pp2048 @128K █████████████████████████░░░░░░░░░░░░░░░  3,124.2 tok/s  (-lm auto, warmed)
+pp512  d=0   ██████████████████████████░░░░░░░░░░░░░░  3,207.7 tok/s  (-lm dio -t 8)
 
 DECODE (d=0 & 224K, -lm auto --prio 2 --poll 100)
 MTP n=2 █████████████████████████████████████░░░    183.2 tok/s  (-lzm on greedy n=300, 63.5% accept)
@@ -38,9 +40,10 @@ Raw tg  ████████████████████████
 
 | Workload | Flags | Throughput |
 | :--- | :--- | ---: |
-| **Prefill `pp2048`** | `-p 2048 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -t 8 -r 5` | **`4,532.91 ± 24.77 tok/s`** |
+| **Prefill `pp2048 @ d=0`** | `-p 2048 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -t 8 -r 5` | **`4,532.91 ± 24.77 tok/s`** *(`4,555.96 ± 17.81` `-r 3`)* |
+| **Prefill `pp2048 @ 64K / 128K`** | `-p 2048 -n 0 -d 65536 / 131072 -b 2048 -ub 2048 -lm auto` *(warmed)* | **`3,521.6`** (`64K`) / **`3,124.23 ± 33.50 tok/s`** (`128K`) |
 | **Prefill `pp512`** | `-p 512 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -t 8 -r 5` | **`3,207.74 ± 46.18 tok/s`** |
-| **Raw Decode `tg128`** | `-p 0 -n 128 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100 -r 5` | **`140.79 ± 0.77 tok/s`** |
+| **Raw Decode `tg128`** | `-p 0 -n 128 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100 -r 5` | **`140.79 ± 0.77 tok/s`** *(`140.31 ± 1.23` `-r 3`)* |
 | **Long Context `64K`** | `-p 512 -n 32 -d 65536 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | **`1,485.04`** / **`102.27 ± 3.13 tok/s`** |
 | **Long Context `224K`** | `-p 0 -n 16 -d 229248 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | **`81.37 ± 4.62 tok/s`** |
 | **Speculative `draft-mtp`** | `-lzm on -ctkd f16 -ctvd f16 -c 8192 --ctx-checkpoints 0 -lm auto --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 --temp 0 --seed 42 --prio 2 --poll 100` (`-n 300`) | **`183.2 tok/s`** (`179.5–183.2`, `63.5%` accept) |
@@ -100,6 +103,6 @@ Prebuilt binaries are attached as **`llama-beta-wave32-win-gfx1100.zip`** (`llam
 | **Speculative `draft-mtp`** | `183.2 tok/s` *(greedy `-lzm on`)* | **`195–205+ tok/s`** | Optimize `ctx_dft` `Q6_K` `output.weight` & host/device sync gaps |
 | **Raw Decode (`tg128`)** | **`140.79 tok/s`** | `145+ tok/s` | Custom multi-op decode graph fusions |
 | **Prefill (`pp2048`)** | **`4,532.91 tok/s`** | `4,700–5,000 tok/s` | Remaining prefill kernel & launch bottlenecks (`ple_conv1d`, `CONCAT`) |
-| **Long Context (`64K / 224K`)** | **`102.3 / 81.4 tok/s`** | `90+ tok/s` (`224K`) | Sparse QSA indexer / gather optimizations |
+| **Long Context (`64K / 128K / 224K`)** | **`3,521.6 / 3,124.2`** (`pp2048`) · **`102.3 / 81.4`** (`tg`) | `90+ tok/s` (`224K tg`) | Cut 128K QSA sinks (`FLASH_ATTN_EXT` `122.6 ms`, `LIGHTNING_INDEXER` `72.1 ms`, `TOP_K`+`TOP_K_MASK` `27.0 ms`) |
 
 > **Beta Notes:** Per-kernel kill switches (`GGML_HIP_NO_*`) are documented in `git log`. Minor greedy output differences vs. upstream may occur on long generations due to fused FP32 reassociation.
