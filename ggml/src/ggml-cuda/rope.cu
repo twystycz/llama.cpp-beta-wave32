@@ -867,8 +867,24 @@ static __global__ void rms_norm_mul_rope_f32(
             if constexpr (std::is_same_v<D, block_q8_0>) {
                 __syncthreads();
                 const int nblocks_q8 = ncols / QK8_0;
-                for (int ib = tid; ib < nblocks_q8; ib += block_size) {
-                    quantize_f32_q8_0_block(&s_sum[ib * QK8_0], &dstc[ib]);
+                if constexpr (block_size >= QK8_0) {
+                    const int warp_id = tid / QK8_0;
+                    const int lane    = tid % QK8_0;
+                    const int nwarps  = block_size / QK8_0;
+                    for (int ib = warp_id; ib < nblocks_q8; ib += nwarps) {
+                        const float v    = s_sum[ib * QK8_0 + lane];
+                        const float amax = warp_reduce_max<QK8_0>(fabsf(v));
+                        const float d    = amax / ((1 << 7) - 1);
+                        const float id   = d ? 1.0f / d : 0.0f;
+                        dstc[ib].qs[lane] = roundf(v * id);
+                        if (lane == 0) {
+                            dstc[ib].d = d;
+                        }
+                    }
+                } else {
+                    for (int ib = tid; ib < nblocks_q8; ib += block_size) {
+                        quantize_f32_q8_0_block(&s_sum[ib * QK8_0], &dstc[ib]);
+                    }
                 }
             }
 
