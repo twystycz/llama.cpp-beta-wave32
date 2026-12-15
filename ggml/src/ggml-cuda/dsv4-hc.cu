@@ -654,6 +654,129 @@ static __global__ void dsv4_hc_post_rms_norm_mul_f32(
     n4_ptr[tid + 256] = out1;
 }
 
+template <bool has_shexp>
+__launch_bounds__(256, 2)
+static __global__ void dsv4_hc_post_rms_norm_mul_1cta_f32(
+        const float * __restrict__ x_or_moe,
+        const float * __restrict__ residual,
+        const float * __restrict__ post,
+        const float * __restrict__ w_norm,
+        float       * __restrict__ dst_post,
+        float       * __restrict__ dst_norm,
+        const float * __restrict__ w_sh,
+        const float * __restrict__ cur,
+        const float * __restrict__ shexp,
+        int sx1, int sr1, int sr2,
+        int sp0, int sp1,
+        int sd1, int sd2,
+        int sn1, int sn2,
+        int scur1, int sshexp1,
+        float gate_in, float gate_out, float eps) {
+    constexpr int n_embd = 2048;
+    constexpr int hc = 4;
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    constexpr int nwarps = 256 / warp_size;
+    const int tid = threadIdx.x;
+    const int it  = blockIdx.x;
+    const int warp_id = tid / warp_size;
+    const int lane    = tid & (warp_size - 1);
+
+    float sh_gate = 0.0f;
+    if constexpr (has_shexp) {
+        const float4 * w4   = (const float4 *) w_sh;
+        const float4 * cur4 = (const float4 *) (cur + (int64_t) it * scur1);
+        const float4 a0 = w4[tid];
+        const float4 a1 = w4[tid + 256];
+        const float4 b0 = cur4[tid];
+        const float4 b1 = cur4[tid + 256];
+        float dot = a0.x * b0.x + a0.y * b0.y + a0.z * b0.z + a0.w * b0.w
+                  + a1.x * b1.x + a1.y * b1.y + a1.z * b1.z + a1.w * b1.w;
+        dot = warp_reduce_sum<warp_size>(dot);
+        __shared__ float s_dot[nwarps];
+        if (lane == 0) {
+            s_dot[warp_id] = dot;
+        }
+        __syncthreads();
+        __shared__ float s_gate;
+        if (tid == 0) {
+            float tot = 0.0f;
+            for (int w = 0; w < nwarps; ++w) {
+                tot += s_dot[w];
+            }
+            s_gate = 1.0f / (1.0f + expf(-tot));
+        }
+        __syncthreads();
+        sh_gate = s_gate;
+    }
+
+    const float4 * x4_ptr = (const float4 *) (x_or_moe + (int64_t) it * sx1);
+    float4 x0 = x4_ptr[tid];
+    float4 x1 = x4_ptr[tid + 256];
+    if constexpr (has_shexp) {
+        const float4 * sh4_ptr = (const float4 *) (shexp + (int64_t) it * sshexp1);
+        const float4 sh0 = sh4_ptr[tid];
+        const float4 sh1 = sh4_ptr[tid + 256];
+        x0.x += sh0.x * sh_gate; x0.y += sh0.y * sh_gate; x0.z += sh0.z * sh_gate; x0.w += sh0.w * sh_gate;
+        x1.x += sh1.x * sh_gate; x1.y += sh1.y * sh_gate; x1.z += sh1.z * sh_gate; x1.w += sh1.w * sh_gate;
+    }
+
+    __shared__ float s_sum[hc][nwarps];
+    __shared__ float s_inv_rms[hc];
+
+    float4 res0[hc];
+    float4 res1[hc];
+#pragma unroll
+    for (int idst = 0; idst < hc; ++idst) {
+        const float p = gate_out * (1.0f / (1.0f + expf(-(gate_in * post[(int64_t) idst * sp0 + (int64_t) it * sp1]))));
+        const float4 * r4_ptr = (const float4 *) (residual + (int64_t) idst * sr1 + (int64_t) it * sr2);
+        float4       * d4_ptr = (float4 *)       (dst_post + (int64_t) idst * sd1 + (int64_t) it * sd2);
+
+        const float4 r0 = r4_ptr[tid];
+        const float4 r1 = r4_ptr[tid + 256];
+        res0[idst].x = r0.x + x0.x * p; res0[idst].y = r0.y + x0.y * p; res0[idst].z = r0.z + x0.z * p; res0[idst].w = r0.w + x0.w * p;
+        res1[idst].x = r1.x + x1.x * p; res1[idst].y = r1.y + x1.y * p; res1[idst].z = r1.z + x1.z * p; res1[idst].w = r1.w + x1.w * p;
+
+        d4_ptr[tid]       = res0[idst];
+        d4_ptr[tid + 256] = res1[idst];
+
+        float sum_sq = res0[idst].x * res0[idst].x + res0[idst].y * res0[idst].y + res0[idst].z * res0[idst].z + res0[idst].w * res0[idst].w
+                     + res1[idst].x * res1[idst].x + res1[idst].y * res1[idst].y + res1[idst].z * res1[idst].z + res1[idst].w * res1[idst].w;
+        sum_sq = warp_reduce_sum<warp_size>(sum_sq);
+        if (lane == 0) {
+            s_sum[idst][warp_id] = sum_sq;
+        }
+    }
+    __syncthreads();
+
+    if (tid < hc) {
+        float tot = 0.0f;
+#pragma unroll
+        for (int w = 0; w < nwarps; ++w) {
+            tot += s_sum[tid][w];
+        }
+        s_inv_rms[tid] = rsqrtf(tot / (float) n_embd + eps);
+    }
+    __syncthreads();
+
+#pragma unroll
+    for (int idst = 0; idst < hc; ++idst) {
+        const float inv_rms = s_inv_rms[idst];
+        const float4 * wn4_ptr = (const float4 *) (w_norm + (int64_t) idst * n_embd);
+        const float4 wn0 = wn4_ptr[tid];
+        const float4 wn1 = wn4_ptr[tid + 256];
+
+        float4 out0, out1;
+        out0.x = res0[idst].x * inv_rms * wn0.x; out0.y = res0[idst].y * inv_rms * wn0.y;
+        out0.z = res0[idst].z * inv_rms * wn0.z; out0.w = res0[idst].w * inv_rms * wn0.w;
+        out1.x = res1[idst].x * inv_rms * wn1.x; out1.y = res1[idst].y * inv_rms * wn1.y;
+        out1.z = res1[idst].z * inv_rms * wn1.z; out1.w = res1[idst].w * inv_rms * wn1.w;
+
+        float4 * n4_ptr = (float4 *) (dst_norm + (int64_t) idst * sn1 + (int64_t) it * sn2);
+        n4_ptr[tid]       = out0;
+        n4_ptr[tid + 256] = out1;
+    }
+}
+
 void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(
         ggml_backend_cuda_context & ctx,
         const ggml_tensor * x_or_moe, const ggml_tensor * residual, const ggml_tensor * post,
@@ -663,10 +786,6 @@ void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(
     GGML_ASSERT(x_or_moe->ne[0] == 2048 && residual->ne[1] == 4);
     const int hc = (int) residual->ne[1];
     const int nt = (int) residual->ne[2];
-    const dim3 grid_dims(hc, nt, 1);
-    const dim3 block_dims(256, 1, 1);
-    const ggml_cuda_kernel_launch_params launch_params(grid_dims, block_dims, 0, ctx.stream());
-
     const int sx1 = (int) (x_or_moe->nb[1] / sizeof(float));
     const int sr1 = (int) (residual->nb[1] / sizeof(float));
     const int sr2 = (int) (residual->nb[2] / sizeof(float));
@@ -678,6 +797,44 @@ void ggml_cuda_op_dsv4_hc_post_rms_norm_mul(
     const int sn2 = (int) (dst_norm->nb[2] / sizeof(float));
     const int scur1   = cur   ? (int) (cur->nb[1]   / sizeof(float)) : 0;
     const int sshexp1 = shexp ? (int) (shexp->nb[1] / sizeof(float)) : 0;
+
+    static const int hc_1cta_min_nt = [] {
+        const char * env = getenv("GGML_HIP_HC_1CTA_MODE");
+        if (env != nullptr) {
+            const int v = std::atoi(env);
+            if (v < 0) {
+                return INT32_MAX;
+            }
+            return v == 0 ? 1 : v;
+        }
+        return 8;
+    }();
+    const bool use_1cta = (nt >= hc_1cta_min_nt);
+    if (use_1cta) {
+        const dim3 grid_1(nt, 1, 1);
+        const dim3 block_1(256, 1, 1);
+        const ggml_cuda_kernel_launch_params lp_1(grid_1, block_1, 0, ctx.stream());
+        if (w_sh != nullptr) {
+            ggml_cuda_kernel_launch(dsv4_hc_post_rms_norm_mul_1cta_f32<true>, lp_1,
+                (const float *) x_or_moe->data, (const float *) residual->data, (const float *) post->data,
+                (const float *) w_norm->data, (float *) dst_post->data, (float *) dst_norm->data,
+                (const float *) w_sh->data, (const float *) cur->data, (const float *) shexp->data,
+                sx1, sr1, sr2, sp0, sp1, sd1, sd2, sn1, sn2, scur1, sshexp1,
+                gate_in, gate_out, eps);
+        } else {
+            ggml_cuda_kernel_launch(dsv4_hc_post_rms_norm_mul_1cta_f32<false>, lp_1,
+                (const float *) x_or_moe->data, (const float *) residual->data, (const float *) post->data,
+                (const float *) w_norm->data, (float *) dst_post->data, (float *) dst_norm->data,
+                nullptr, nullptr, nullptr,
+                sx1, sr1, sr2, sp0, sp1, sd1, sd2, sn1, sn2, 0, 0,
+                gate_in, gate_out, eps);
+        }
+        return;
+    }
+
+    const dim3 grid_dims(hc, nt, 1);
+    const dim3 block_dims(256, 1, 1);
+    const ggml_cuda_kernel_launch_params launch_params(grid_dims, block_dims, 0, ctx.stream());
 
     if (w_sh != nullptr) {
         ggml_cuda_kernel_launch(dsv4_hc_post_rms_norm_mul_f32<true>, launch_params,
