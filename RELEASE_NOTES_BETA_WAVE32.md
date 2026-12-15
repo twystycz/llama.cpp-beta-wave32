@@ -7,7 +7,7 @@
   ╚███╔███╔╝ ██║  ██║  ╚████╔╝  ███████╗ ██████╔╝ ███████╗
    ╚══╝╚══╝  ╚═╝  ╚═╝   ╚═══╝   ╚══════╝ ╚═════╝  ╚══════╝
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  llama.cpp · AMD RDNA 3 (gfx1100) · v0.1-beta-wave32 · f2f7446
+  llama.cpp · AMD RDNA 3 (gfx1100) · v0.2-beta-wave32
 ```
 
 ![Status](https://img.shields.io/badge/status-living_beta-orange)
@@ -26,22 +26,25 @@ Custom RDNA 3 (`gfx1100`) Wave32 fork of `llama.cpp` tuned for high-throughput M
 > **Common Flags:** `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`
 
 ```text
-PREFILL (d=0, -lm dio)
-pp2048  ████████████████████████████████████░░░░  4,487.7 tok/s  (goal: 5,000)
-pp512   █████████████████████████░░░░░░░░░░░░░░░  3,186.9 tok/s
+PREFILL (d=0, -lm dio -t 8)
+pp2048  ████████████████████████████████████░░░░  4,532.9 tok/s  (+45.2 vs v0.1)
+pp512   ██████████████████████████░░░░░░░░░░░░░░  3,207.7 tok/s  (+20.8 vs v0.1)
 
-DECODE (d=0, -lm auto --prio 2 --poll 100)
-MTP n=2 █████████████████████████████████████░░░    183.2 tok/s  (goal: 200+)
-Raw tg  ████████████████████████████░░░░░░░░░░░░    138.0 tok/s  (goal: 140+)
+DECODE (d=0 & 224K, -lm auto --prio 2 --poll 100)
+MTP n=2 ███████████████████████████████████░░░░░    175.2 tok/s  (greedy n=300, 63.5% accept)
+Raw tg  ████████████████████████████░░░░░░░░░░░░    140.8 tok/s  (+2.8 vs v0.1)
+224K tg ████████████████░░░░░░░░░░░░░░░░░░░░░░░░     81.4 tok/s  (q8_0/q8_0 @ 229,248)
 ```
 
 | Workload | Flags | Throughput |
 | :--- | :--- | ---: |
-| **Prefill `pp2048`** | `-p 2048 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -r 5` | **`4,487.68 ± 23.64 tok/s`** |
-| **Prefill `pp512`** | `-p 512 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -r 5` | **`3,186.90 ± 59.79 tok/s`** |
-| **Raw Decode `tg128`** | `-p 0 -n 128 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100 -r 5` | **`137.96 ± 0.53 tok/s`** |
-| **Speculative `draft-mtp`** | `-ctkd f16 -ctvd f16 -c 8192 --ctx-checkpoints 0 -lm auto --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 --prio 2 --poll 100` (`-n 300`) | **`183.2 tok/s`** |
-| **Op Verification** | `test-backend-ops test -o MUL_MAT_FUSION` | **`1955 / 1955` PASS** |
+| **Prefill `pp2048`** | `-p 2048 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -t 8 -r 5` | **`4,532.91 ± 24.77 tok/s`** |
+| **Prefill `pp512`** | `-p 512 -n 0 -b 2048 -ub 2048 -lm dio -lzm on -t 8 -r 5` | **`3,207.74 ± 46.18 tok/s`** |
+| **Raw Decode `tg128`** | `-p 0 -n 128 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100 -r 5` | **`140.79 ± 0.77 tok/s`** |
+| **Long Context `64K`** | `-p 512 -n 32 -d 65536 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | **`1,485.04`** / **`102.27 ± 3.13 tok/s`** |
+| **Long Context `224K`** | `-p 0 -n 16 -d 229248 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | **`81.37 ± 4.62 tok/s`** |
+| **Speculative `draft-mtp`** | `-ctkd f16 -ctvd f16 -c 8192 --ctx-checkpoints 0 -lm auto --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 --temp 0 --seed 42 --prio 2 --poll 100` (`-n 300`) | **`175.2 tok/s`** (`63.5%` accept) |
+| **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) |
 
 ---
 
@@ -49,11 +52,11 @@ Raw tg  ████████████████████████
 
 | Optimization | Files | Impact |
 | :--- | :--- | :--- |
-| **GDN WMMA Spill Fix** | `gated-delta-net-mma.cu` | `#pragma unroll 1` in `product<K>` eliminates 266-VGPR register spills during chunked prefill |
-| **Q3_K MMQ `gate+up+GLU` Fusion** | `mmq.cuh`, `mmq-load-tiles.cuh`, `fusion.cu` | Fuses `MUL_MAT` / `MUL_MAT_ID` gate, up, and SwiGLU inside AMD WMMA prompt processing |
-| **Paired-Row `K=512` Wave32** | `mmvq.cu` | Eliminates 50% idle half-warp lanes on MoE down projections and multi-token verify batches |
-| **2-Stage Argmax & Deferred MTP** | `argmax.cu`, `top-k.cu`, `speculative.cpp`, `server-context.cpp` | Parallel `argmax_f32` (`ne00 >= 32768`), direct `top_k(1)` bypass, and deferred MTP verify catch-up |
-| **RDNA 3 Vector & Cache Tuning** | `mmvf.cu`, `mmvq.cu`, `vecdotq.cuh` | 128-bit (`uint4`) BF16 decode loads, `small_k` tiling, and Infinity Cache (`SLC`) NT load tuning |
+| **1-CTA Prefill `HC_POST+RMS_NORM` & GDN Fusion** | `fusion.cu`, `dsv4-hc.cu`, `gated_delta_net.cu` | Relaxed `residual->ne[2] <= 8192` for 1-CTA `HC_POST+RMS_NORM+MUL` and fused GDN prologue + `norm_gated` epilogue |
+| **RDNA 3 MMQ & BF16 WMMA Tuning** | `mmq.cu`, `mmq-config-rdna3.cuh`, `ggml-cuda.cu` | Raised MMQ `occ=2`, capped `Q4_K`/`Q5_K` `J <= 64` (0 spills), and enabled BF16 WMMA compute for `F32` cublas (`ne[1] > 32`) |
+| **Vectorized MoE Reduce & Warp `Q8_0` Quant** | `moe-weighted-reduction.cu`, `rope.cu`, `set-rows.cu` | Added `float4` MoE weighted reduction (`-45%` op time) and warp-parallel `Q8_0` quant in `rms_norm_mul_rope` & `set-rows` |
+| **GDN WMMA Spill Fix & Q6_K NT Fix** | `gated-delta-net-mma.cu`, `vecdotq.cuh` | `#pragma unroll 1` eliminates 266-VGPR GDN spill; fixed `scales_local[8]` in `vec_dot_q6_K_q8_1_nt` (`1518/1518` `MUL_MAT_ID`) |
+| **Q3_K MMQ Fusion, K=512 Decode & Sampling** | `mmq.cuh`, `mmvq.cu`, `argmax.cu`, `speculative.cpp` | Fused `Q3_K` `gate+up+GLU` MMQ, paired `K=512` decode, 2-stage GPU argmax, `top_k(1)` bypass, and deferred MTP verify |
 
 ---
 
@@ -92,11 +95,11 @@ Prebuilt binaries are attached as **`llama-beta-wave32-win-gfx1100.zip`** (`llam
 
 ## Roadmap
 
-| Track | Current (`v0.1`) | Target | Next Focus |
+| Track | Current (`v0.2`) | Target | Next Focus |
 | :--- | :---: | :---: | :--- |
-| **Speculative `draft-mtp`** | `183.2 tok/s` | **`200+ tok/s`** | Optimize `ctx_dft` `Q6_K` `output.weight` & host/device sync gaps |
-| **Raw Decode (`tg128`)** | `137.96 tok/s` | **`140+ tok/s`** | Custom multi-op decode graph fusions |
-| **Prefill (`pp2048`)** | `4,487.7 tok/s` | **`4,500–5,000 tok/s`** | Remaining prefill kernel & launch bottlenecks |
-| **Long Context** | — | **`64K / 224K`** | Full `-lm auto` `q8_0/q8_0` throughput & stability pass |
+| **Speculative `draft-mtp`** | `175.2 tok/s` *(greedy)* | **`190–200+ tok/s`** | Optimize `ctx_dft` `Q6_K` `output.weight` & host/device sync gaps |
+| **Raw Decode (`tg128`)** | **`140.79 tok/s`** | `145+ tok/s` | Custom multi-op decode graph fusions |
+| **Prefill (`pp2048`)** | **`4,532.91 tok/s`** | `4,700–5,000 tok/s` | Remaining prefill kernel & launch bottlenecks (`ple_conv1d`, `CONCAT`) |
+| **Long Context (`64K / 224K`)** | **`102.3 / 81.4 tok/s`** | `90+ tok/s` (`224K`) | Sparse QSA indexer / gather optimizations |
 
 > **Beta Notes:** Per-kernel kill switches (`GGML_HIP_NO_*`) are documented in `git log`. Minor greedy output differences vs. upstream may occur on long generations due to fused FP32 reassociation.

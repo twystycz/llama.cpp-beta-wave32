@@ -2,7 +2,7 @@
 
 ![llama.cpp beta-wave32](docs/assets/banner-wave32.svg)
 
-[![Beta Release](https://img.shields.io/badge/release-v0.1--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.1-beta-wave32)
+[![Beta Release](https://img.shields.io/badge/release-v0.2--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.2-beta-wave32)
 [![Target GPU](https://img.shields.io/badge/AMD_RDNA_3-gfx1100_Wave32-f97316?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![ROCm](https://img.shields.io/badge/ROCm-6.4_HIP-0f172a?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
@@ -19,11 +19,12 @@
 
 | Workload | Configuration | Result |
 | :--- | :--- | :--- |
-| **Prefill (`pp2048`)** | `-b 2048 -ub 2048 -lm dio -lzm on` | **`4,487.68 ± 23.64 tok/s`** |
-| **Prefill (`pp512`)** | `-b 2048 -ub 2048 -lm dio -lzm on` | **`3,186.90 ± 59.79 tok/s`** |
-| **Raw Decode (`tg128`)** | `-lm auto --prio 2 --poll 100` | **`137.96 ± 0.53 tok/s`** *(137.23 on `f2f7446`)* |
-| **Speculative (`draft-mtp`)** | `n_max=2`, `--backend-sampling -ctkd f16 -ctvd f16 --prio 2 --poll 100` | **`183.2 tok/s`** *(`174.1 tok/s` default prio)* |
-| **Kernel Fusion Suite** | `test-backend-ops test -o MUL_MAT_FUSION` | **`1955/1955` passed** (`ROCm0: OK`) |
+| **Prefill (`pp2048`)** | `-b 2048 -ub 2048 -lm dio -lzm on -t 8` | **`4,532.91 ± 24.77 tok/s`** |
+| **Prefill (`pp512`)** | `-b 2048 -ub 2048 -lm dio -lzm on -t 8` | **`3,207.74 ± 46.18 tok/s`** |
+| **Raw Decode (`tg128`)** | `-lm auto --prio 2 --poll 100` | **`140.79 ± 0.77 tok/s`** *(up from `137.96` in `v0.1`)* |
+| **Long Context (`64K / 224K`)** | `-lm auto --prio 2 --poll 100` (`q8_0/q8_0`) | **`102.27 ± 3.13`** (`tg32 @ 64K`) / **`81.37 ± 4.62 tok/s`** (`tg16 @ 224K`) |
+| **Speculative (`draft-mtp`)** | `n_max=2`, `--backend-sampling -ctkd f16 -ctvd f16 --prio 2 --poll 100` | **`175.2 tok/s`** *(greedy `n=300`, 63.5% accept; `183.2–188.9` on structured prompts)* |
+| **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT`, `MUL_MAT_ID`, `MUL_MAT_FUSION`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) |
 
 *Tested with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`.*
 
@@ -43,17 +44,17 @@ flowchart LR
 
 | Area | Files | What Changed |
 | :--- | :--- | :--- |
-| **GDN Prefill** | [gated-delta-net-mma.cu](ggml/src/ggml-cuda/gated-delta-net-mma.cu) | Added `#pragma unroll 1` under `GGML_USE_HIP` in `product<K>` to eliminate the 265-VGPR register spill. |
-| **Q3_K MMQ Fusion** | [mmq.cuh](ggml/src/ggml-cuda/mmq.cuh), [mmq-load-tiles.cuh](ggml/src/ggml-cuda/mmq-load-tiles.cuh), [fusion.cu](ggml/src/ggml-cuda/fusion.cu) | Fused `Q3_K` `MUL_MAT` / `MUL_MAT_ID` gate + up + SwiGLU passes inside AMD WMMA MMQ. |
-| **Wave32 Decode** | [mmvq.cu](ggml/src/ggml-cuda/mmvq.cu), [mmvf.cu](ggml/src/ggml-cuda/mmvf.cu), [vecdotq.cuh](ggml/src/ggml-cuda/vecdotq.cuh) | Paired-row `K=512` `halve_iters`, 128-bit (`uint4`) BF16 decode, `small_k` tuning, and Infinity Cache NT loads. |
-| **Sampling / MTP** | [argmax.cu](ggml/src/ggml-cuda/argmax.cu), [top-k.cu](ggml/src/ggml-cuda/top-k.cu), [common/speculative.cpp](common/speculative.cpp), [tools/server/server-context.cpp](tools/server/server-context.cpp) | 2-stage parallel vocab argmax, `top_k(1)` fast path, and deferred MTP verification catch-up. |
+| **GDN & HC Fusions** | [gated_delta_net.cu](ggml/src/ggml-cuda/gated_delta_net.cu), [dsv4-hc.cu](ggml/src/ggml-cuda/dsv4-hc.cu), [fusion.cu](ggml/src/ggml-cuda/fusion.cu) | Fused GDN prologue + `norm_gated` epilogue; unlocked 1-CTA shared-load `HC_POST+RMS_NORM+MUL` for prefill (`nt <= 8192`); `#pragma unroll 1` WMMA spill fix in `gated-delta-net-mma.cu`. |
+| **MMQ & WMMA Tuning** | [mmq.cu](ggml/src/ggml-cuda/mmq.cu), [mmq-config-rdna3.cuh](ggml/src/ggml-cuda/mmq-config-rdna3.cuh), [ggml-cuda.cu](ggml/src/ggml-cuda/ggml-cuda.cu) | `occ=2` RDNA3 MMQ tiles, `J=64` spill-free cap on `Q4_K`/`Q5_K`, `Q3_K` `gate+up+GLU` fusion, and RDNA3 `BF16` WMMA cublas compute for large-batch `F32` projections (`ne[1] > 32`). |
+| **Wave32 Decode & Reduce** | [moe-weighted-reduction.cu](ggml/src/ggml-cuda/moe-weighted-reduction.cu), [rope.cu](ggml/src/ggml-cuda/rope.cu), [set-rows.cu](ggml/src/ggml-cuda/set-rows.cu), [vecdotq.cuh](ggml/src/ggml-cuda/vecdotq.cuh), [mmvq.cu](ggml/src/ggml-cuda/mmvq.cu) | 128-bit `float4` MoE weighted reduction, warp-parallel `Q8_0` quant in `rms_norm_mul_rope` & `k_set_rows_q8_0_warp`, paired `K=512` Wave32 decode, NT cache hints, and `Q6_K` NT `scales_local` OOB fix. |
+| **Sampling / MTP** | [argmax.cu](ggml/src/ggml-cuda/argmax.cu), [top-k.cu](ggml/src/ggml-cuda/top-k.cu), [common/speculative.cpp](common/speculative.cpp), [tools/server/server-context.cpp](tools/server/server-context.cpp) | GPU greedy `argmax` fast-path, `top_k(1)` bypass, and deferred MTP verification catch-up. |
 
 ---
 
 ## Quick Start (RX 7900 XTX · Windows HIP)
 
 ### Option A: Prebuilt Windows Binaries
-Download `llama-beta-wave32-win-gfx1100.zip` from the [v0.1-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.1-beta-wave32).
+Download `llama-beta-wave32-win-gfx1100.zip` from the [v0.2-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.2-beta-wave32).
 - Requires **AMD HIP SDK 6.4** runtime (`amdhip64_6.dll`, `hipblas.dll`) on `PATH`.
 - `ggml-cpu.dll` was built with `-march=native` (AVX2); `ggml-hip.dll` targets `gfx1100` only.
 
@@ -88,7 +89,7 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 ## Caveats & Roadmap
 
 - **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details and `GGML_HIP_NO_*` runtime kill switches.
-- **Test Status:** `test-backend-ops -o MUL_MAT_FUSION` passes (`1955/1955`); `test-qwen4-hip-kernels` still has inherited strict `1e-3` tolerance diffs on older quant/multi-slot checks.
-- **Next Targets:** `ctx_dft` `Q6_K` `output.weight` optimization (`190–200+ tok/s` MTP), `140+ tok/s` raw decode, `4,500+ tok/s` prefill, and `64K`/`224K` long-context re-verification.
+- **Test Status:** `test-backend-ops -b ROCm0` passes on `MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID` (`1518/1518`), `GATED_DELTA_NET`, `DSV4_HC_PRE`, `DSV4_HC_POST`, `CONCAT`, `ROPE`, `RMS_NORM`, `ARGMAX`, and `SET_ROWS`, with `0` `hsk=256` failures in `FLASH_ATTN_EXT`; `test-qwen4-hip-kernels` passes all Qwen4 fused kernel checks (`1e-7`–`3.6e-6`) with an inherited `7.85e-3` tolerance diff on the multi-slot `Q4_K` `nt=16` hipGraph bucket test.
+- **Next Targets:** `ctx_dft` `Q6_K` `output.weight` / MTP host-sync reduction (`190–200+ tok/s` MTP) and pushing `pp2048` further toward `4,800–5,000 tok/s`.
 
 Upstream documentation: [docs/build.md](docs/build.md) · [tools/server/README.md](tools/server/README.md) · [LICENSE](LICENSE)
