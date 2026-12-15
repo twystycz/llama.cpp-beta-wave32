@@ -411,6 +411,36 @@ struct common_sampler * common_sampler_init(
             const bool greedy = params.n_probs == 0 && !params.samplers.empty() &&
                 ((params.samplers.back() == COMMON_SAMPLER_TYPE_TEMPERATURE && params.temp == 0.0f && params.dynatemp_range == 0.0f) ||
                  (params.samplers.back() == COMMON_SAMPLER_TYPE_TOP_K && params.top_k == 1));
+            if (greedy && !grmr && !rbudget) {
+                // Monotonic subset filters (top-k >= 1, top-p, min-p) and zero-temp scaling preserve argmax;
+                // pruning them avoids unsupported ARGSORT (top-p) breaking backend GPU greedy sampling.
+                bool all_argmax_preserving = true;
+                for (auto * s : samplers) {
+                    const char * sname = llama_sampler_name(s);
+                    if (!sname) {
+                        all_argmax_preserving = false;
+                        break;
+                    }
+                    if (sname[0] == '?') {
+                        continue;
+                    }
+                    if (std::strcmp(sname, "top-k") == 0 ||
+                        std::strcmp(sname, "top-p") == 0 ||
+                        std::strcmp(sname, "min-p") == 0 ||
+                        std::strcmp(sname, "temp") == 0 ||
+                        std::strcmp(sname, "temp-ext") == 0) {
+                        continue;
+                    }
+                    all_argmax_preserving = false;
+                    break;
+                }
+                if (all_argmax_preserving && !samplers.empty()) {
+                    for (auto * s : samplers) {
+                        llama_sampler_free(s);
+                    }
+                    samplers.clear();
+                }
+            }
             samplers.push_back(greedy ? llama_sampler_init_greedy() : llama_sampler_init_dist(params.seed));
         }
     } else if (params.mirostat == 1) {

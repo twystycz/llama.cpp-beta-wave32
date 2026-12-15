@@ -1087,10 +1087,16 @@ static void llama_sampler_greedy_backend_apply(
     struct ggml_tensor * curl = ggml_argmax(ctx, logits);
     ggml_set_name(curl, "greedy_argmax");
 
+    struct ggml_tensor * logits_rows = ggml_reshape_2d(ctx, logits, 1, ggml_nelements(logits));
+    data->logits = ggml_get_rows(ctx, logits_rows, curl);
+
     if (data->candidates != nullptr) {
         struct ggml_tensor * candidates = ggml_reshape_2d(ctx, data->candidates, 1, ggml_nelements(data->candidates));
         curl = ggml_get_rows(ctx, candidates, curl);
         ggml_set_name(curl, "greedy_sampled_token");
+        data->candidates = curl;
+    } else {
+        data->candidates = curl;
     }
 
     data->sampled = curl;
