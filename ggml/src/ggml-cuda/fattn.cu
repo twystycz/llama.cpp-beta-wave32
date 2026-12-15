@@ -199,8 +199,29 @@ bool ggml_cuda_flash_attn_ext_vec_shall_use_sparse(const int cc, const ggml_tens
     if (disabled) {
         return false;
     }
-    return GGML_CUDA_CC_IS_RDNA3(cc) && (D == 128 || D == 256) &&
-           ggml_cuda_flash_attn_ext_tile_shall_use_sparse(cc, dst, D, D);
+    if (!GGML_CUDA_CC_IS_RDNA3(cc) || (D != 128 && D != 256)) {
+        return false;
+    }
+    if (ggml_cuda_flash_attn_ext_tile_shall_use_sparse(cc, dst, D, D)) {
+        return true;
+    }
+    // Sparse VEC always runs with cols_per_block == 1 (per-query compacted index list, no union blowup),
+    // so for small verify batches (Q->ne[1] <= 8) it outperforms dense VEC whenever <= 50% of KV is kept.
+    if (D == 256) {
+        const ggml_tensor * Q    = dst->src[0];
+        const ggml_tensor * K    = dst->src[1];
+        const ggml_tensor * mask = dst->src[3];
+        const int32_t n_kv_max   = ggml_get_op_params_i32(dst, 4);
+        const int64_t n_kv       = K->ne[1];
+        float max_bias = 0.0f;
+        memcpy(&max_bias, (const float *) dst->op_params + 1, sizeof(float));
+        if (mask && mask->ne[0] == n_kv && mask->ne[1] >= Q->ne[1] &&
+                mask->ne[2] == 1 && !dst->src[5] && n_kv_max > 0 && max_bias == 0.0f &&
+                Q->ne[1] <= 8 && n_kv >= 4096 && n_kv_max <= n_kv / 2) {
+            return true;
+        }
+    }
+    return false;
 }
 #endif // GGML_USE_HIP
 

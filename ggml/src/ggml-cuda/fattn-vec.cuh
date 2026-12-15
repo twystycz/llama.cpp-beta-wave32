@@ -633,17 +633,22 @@ void ggml_cuda_flash_attn_ext_vec_case(ggml_backend_cuda_context & ctx, ggml_ten
     GGML_ASSERT(!dst->src[5] || (Q->ne[1] == 1 && logit_softcap == 0.0f));
 
 #ifdef GGML_USE_HIP
+    const int cc_hip = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
     if constexpr ((D == 128 || D == 256) && (type_K != GGML_TYPE_F16 || type_V != GGML_TYPE_F16)) {
-        const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
         if (logit_softcap == 0.0f && !dst->src[5] && !ggml_flash_attn_ext_bias_is_indexed(dst) &&
-                ggml_cuda_flash_attn_ext_vec_shall_use_sparse(cc, dst, D)) {
+                ggml_cuda_flash_attn_ext_vec_shall_use_sparse(cc_hip, dst, D)) {
             ggml_cuda_flash_attn_ext_vec_case_impl<D, 1, type_K, type_V, false, true>(ctx, dst);
             return;
         }
     }
-#endif // GGML_USE_HIP
-
+    // On RDNA3 (gfx1100), D==256 quantized VEC with cols_per_block==2 doubles register pressure and spills;
+    // keep cols_per_block==1 for small verify batches (Q->ne[1] <= 4).
+    const bool prefer_1col_rdna3 = GGML_CUDA_CC_IS_RDNA3(cc_hip) && D == 256 &&
+        (type_K != GGML_TYPE_F16 || type_V != GGML_TYPE_F16) && Q->ne[1] <= 4 && !dst->src[5];
+    if (Q->ne[1] == 1 || prefer_1col_rdna3) {
+#else
     if (Q->ne[1] == 1) {
+#endif // GGML_USE_HIP
         constexpr int cols_per_block = 1;
         if (logit_softcap == 0.0f) {
             constexpr bool use_logit_softcap = false;
