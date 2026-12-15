@@ -2492,8 +2492,24 @@ static void ggml_cuda_gather_ssm_conv_state(ggml_cgraph * cgraph, int silu_idx, 
 }
 
 // gated delta net with its inputs (single gate):
+static bool ggml_cuda_match_rms_norm_mul_sigmoid_mul(
+        const ggml_cgraph * cgraph, int i,
+        ggml_tensor * & rms_norm_out,
+        ggml_tensor * & mul_w_out,
+        ggml_tensor * & sigmoid_out,
+        ggml_tensor * & dst_out,
+        int & idx_sig_out);
+
+static bool ggml_hip_no_gdn_epilogue() {
+    static const bool disabled = [] {
+        const char * env = getenv("GGML_HIP_NO_GDN_EPILOGUE");
+        return env != nullptr && std::atoi(env) != 0;
+    }();
+    return disabled;
+}
+
 // RMS_NORM -> SCALE (q), RMS_NORM -> SCALE (k), ADD(alpha, dt) -> SOFTPLUS -> MUL(a) -> RESHAPE (gate), SIGMOID (beta),
-// GATED_DELTA_NET -> the stores of ggml_cuda_try_gdn_cache_fusion
+// GATED_DELTA_NET -> the stores of ggml_cuda_try_gdn_cache_fusion (+ optional trailing RMS_NORM -> MUL(w) -> SIGMOID(z) -> MUL)
 static int ggml_cuda_try_fuse_gdn_prologue(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
     static constexpr ggml_op ops[] = {
         GGML_OP_RMS_NORM, GGML_OP_SCALE, GGML_OP_RMS_NORM, GGML_OP_SCALE, GGML_OP_ADD, GGML_OP_UNARY, GGML_OP_MUL,
@@ -2622,6 +2638,109 @@ static int ggml_cuda_try_fuse_gdn_prologue(ggml_backend_cuda_context * cuda_ctx,
     pro.alpha    = (const float *) alpha->data;
     pro.dt       = (const float *) dt->data;
     pro.a        = (const float *) a->data;
+
+    // Try folding the trailing norm_gated epilogue (output * RMSNorm * w * sigmoid(z))
+    if (!ggml_hip_no_gdn_epilogue() && ggml_cuda_info().devices[cuda_ctx->device].warp_size == 32) {
+        int j_norm = i + n + skip;
+        while (j_norm < cgraph->n_nodes && j_norm - (i + n + skip) <= 6 && ggml_cuda_is_view_or_noop(cgraph->nodes[j_norm])) {
+            ++j_norm;
+        }
+        ggml_tensor * ep_rn  = nullptr;
+        ggml_tensor * ep_mw  = nullptr;
+        ggml_tensor * ep_sig = nullptr;
+        ggml_tensor * ep_dst = nullptr;
+        int           idx_sig = 0;
+        if (j_norm < cgraph->n_nodes &&
+                ggml_cuda_match_rms_norm_mul_sigmoid_mul(cgraph, j_norm, ep_rn, ep_mw, ep_sig, ep_dst, idx_sig)) {
+            const ggml_tensor * ep_in = ep_rn->src[0];
+            const ggml_tensor * ep_w  = ep_mw->src[0] == ep_rn ? ep_mw->src[1] : ep_mw->src[0];
+            const ggml_tensor * ep_z  = ep_sig->src[0];
+            const bool gdn_in_ok =
+                ep_in == gdn ||
+                (ep_in->op == GGML_OP_VIEW && ep_in->view_src == gdn && ep_in->view_offs == 0);
+            const bool shape_ok =
+                gdn_in_ok &&
+                ep_in->ne[0] == S_v && ep_in->ne[1] == H && ep_in->ne[2] == n_tokens && ep_in->ne[3] == n_seqs &&
+                ggml_is_contiguous(ep_in) &&
+                ep_w->ne[0] == S_v && ggml_nelements(ep_w) == S_v && ggml_is_contiguous(ep_w) &&
+                ep_dst != gdn;
+            if (shape_ok) {
+                int     ep_idxs[40];
+                ggml_op ep_ops[40];
+                int     ep_outs[8];
+                int     ep_n_sub = n_sub;
+                bool    cap_ok   = ep_n_sub + 10 <= 40;
+                if (cap_ok) {
+                    for (int k = 0; k < n_sub; ++k) {
+                        ep_idxs[k] = idxs[k];
+                        ep_ops[k]  = ops_ext[k];
+                    }
+                    ep_outs[0] = idx_sig + 1;
+                    for (int k = 1; k < n_out; ++k) {
+                        ep_outs[k] = outs[k];
+                    }
+                    for (int j = i + n + skip; j < j_norm && cap_ok; ++j) {
+                        const ggml_tensor * t = cgraph->nodes[j];
+                        if (t->op == GGML_OP_VIEW && t->view_src == gdn) {
+                            if (ep_n_sub >= 36) {
+                                cap_ok = false;
+                                break;
+                            }
+                            ep_idxs[ep_n_sub]      = j;
+                            ep_ops[ep_n_sub++]     = t->op;
+                        }
+                    }
+                    if (cap_ok && ep_n_sub + 4 <= 40) {
+                        const int add_idxs[4] = { j_norm, j_norm + 1, idx_sig, idx_sig + 1 };
+                        for (int k = 0; k < 4; ++k) {
+                            ep_idxs[ep_n_sub]  = add_idxs[k];
+                            ep_ops[ep_n_sub++] = cgraph->nodes[add_idxs[k]]->op;
+                        }
+                        if (ggml_can_fuse_subgraph_ext(cgraph, ep_idxs, ep_n_sub, ep_ops, ep_outs, n_out)) {
+                            bool no_ext_view = true;
+                            for (int j = idx_sig + 2; j < cgraph->n_nodes; ++j) {
+                                if (cgraph->nodes[j]->view_src == gdn) {
+                                    no_ext_view = false;
+                                    break;
+                                }
+                            }
+                            bool no_overlap = !ggml_cuda_tensors_overlap(ep_z, gdn) && !ggml_cuda_tensors_overlap(gdn, ep_w);
+                            for (const ggml_tensor * src : { q, k, v, (const ggml_tensor *) gdn->src[5], alpha, dt, a, beta, ep_w, ep_z, (const ggml_tensor *) gdn }) {
+                                if (ggml_cuda_tensors_overlap(ep_dst, src)) {
+                                    no_overlap = false;
+                                    break;
+                                }
+                            }
+                            if (no_overlap && gdn->src[6] != nullptr) {
+                                for (int s = 6; s < 10 && gdn->src[s] != nullptr; ++s) {
+                                    if (ggml_cuda_tensors_overlap(ep_dst, gdn->src[s])) {
+                                        no_overlap = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (no_ext_view && no_overlap) {
+                                ggml_cuda_gated_delta_net_epilogue ep = {};
+                                ep.enabled = true;
+                                ep.w       = (const float *) ep_w->data;
+                                ep.z       = (const float *) ep_z->data;
+                                ep.dst     = (float *) ep_dst->data;
+                                ep.sz1     = ep_z->nb[1] / sizeof(float);
+                                ep.sz2     = ep_z->nb[2] / sizeof(float);
+                                ep.sz3     = ep_z->nb[3] / sizeof(float);
+                                ep.sd1     = ep_dst->nb[1] / sizeof(float);
+                                ep.sd2     = ep_dst->nb[2] / sizeof(float);
+                                ep.sd3     = ep_dst->nb[3] / sizeof(float);
+                                ep.eps     = ggml_get_op_params_f32(ep_rn, 0);
+                                ggml_cuda_op_gated_delta_net_prologue(*cuda_ctx, gdn, cache, pro, ep);
+                                return (idx_sig + 1) - i;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     ggml_cuda_op_gated_delta_net_prologue(*cuda_ctx, gdn, cache, pro);
     return n - 1 + skip;
@@ -4252,10 +4371,41 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
             int idx_sig = 0;
             if (ggml_cuda_match_rms_norm_mul_sigmoid_mul(cgraph, i, rn, mw, sig, rn_dst, idx_sig)) {
                 add_alloc_deps(i, idx_sig + 1);
+                const ggml_tensor * rn_root = ggml_cuda_view_root(rn->src[0]);
                 const ggml_tensor * w_rn = mw->src[0] == rn ? mw->src[1] : mw->src[0];
-                params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(ggml_cuda_view_root(rn->src[0])), rn_dst);
+                params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(rn_root), rn_dst);
                 params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(w_rn), rn_dst);
                 params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(ggml_cuda_view_root(sig->src[0])), rn_dst);
+                if (rn_root->op == GGML_OP_GATED_DELTA_NET) {
+                    const ggml_tensor * gdn = rn_root;
+                    if (gdn->src[2] != nullptr) {
+                        params->add_alloc_dep(params->user_data, gdn->src[2], rn_dst);
+                    }
+                    if (gdn->src[5] != nullptr) {
+                        params->add_alloc_dep(params->user_data, gdn->src[5], rn_dst);
+                    }
+                    for (int s = 6; s < 10 && gdn->src[s] != nullptr; ++s) {
+                        params->add_alloc_dep(params->user_data, gdn->src[s], rn_dst);
+                    }
+                    const ggml_tensor * q    = gdn->src[0];
+                    const ggml_tensor * k    = gdn->src[1];
+                    const ggml_tensor * gate = gdn->src[3];
+                    const ggml_tensor * beta = gdn->src[4];
+                    if (q->op == GGML_OP_SCALE && q->src[0]->op == GGML_OP_RMS_NORM &&
+                            k->op == GGML_OP_SCALE && k->src[0]->op == GGML_OP_RMS_NORM &&
+                            gate->op == GGML_OP_RESHAPE && gate->src[0]->op == GGML_OP_MUL &&
+                            gate->src[0]->src[0]->op == GGML_OP_UNARY &&
+                            gate->src[0]->src[0]->src[0]->op == GGML_OP_ADD && beta->op == GGML_OP_UNARY) {
+                        const ggml_tensor * mul = gate->src[0];
+                        const ggml_tensor * add = mul->src[0]->src[0];
+                        params->add_alloc_dep(params->user_data, q->src[0]->src[0], rn_dst);
+                        params->add_alloc_dep(params->user_data, k->src[0]->src[0], rn_dst);
+                        params->add_alloc_dep(params->user_data, add->src[0], rn_dst);
+                        params->add_alloc_dep(params->user_data, add->src[1], rn_dst);
+                        params->add_alloc_dep(params->user_data, mul->src[1], rn_dst);
+                        params->add_alloc_dep(params->user_data, beta->src[0], rn_dst);
+                    }
+                }
                 i = idx_sig + 1;
                 continue;
             }

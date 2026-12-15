@@ -33,10 +33,26 @@ struct ggml_cuda_gated_delta_net_prologue {
     const float * a;             // [H]
 };
 
+// optional fused output epilogue: RMS_NORM(eps) * w[S_v] * sigmoid(z) -> dst
+struct ggml_cuda_gated_delta_net_epilogue {
+    bool          enabled = false;
+    const float * w       = nullptr;
+    const float * z       = nullptr;
+    float *       dst     = nullptr;
+    int64_t       sz1     = 0;
+    int64_t       sz2     = 0;
+    int64_t       sz3     = 0;
+    int64_t       sd1     = 0;
+    int64_t       sd2     = 0;
+    int64_t       sd3     = 0;
+    float         eps     = 0.0f;
+};
+
 // whether dst with these fused stores runs the kernel that takes the tokens one by one, the only one with a prologue
 bool ggml_cuda_gated_delta_net_prologue_supported(int device, const ggml_tensor * dst, const ggml_cuda_gated_delta_net_fused_cache & cache);
 
-// the gdn with the fused stores and the prologue (see ggml_cuda_try_fuse_gdn_prologue)
+// the gdn with the fused stores, prologue, and optional norm_gated epilogue (see ggml_cuda_try_fuse_gdn_prologue)
 void ggml_cuda_op_gated_delta_net_prologue(ggml_backend_cuda_context & ctx, ggml_tensor * dst,
                                            ggml_cuda_gated_delta_net_fused_cache cache,
-                                           ggml_cuda_gated_delta_net_prologue pro);
+                                           ggml_cuda_gated_delta_net_prologue pro,
+                                           ggml_cuda_gated_delta_net_epilogue ep = {});
