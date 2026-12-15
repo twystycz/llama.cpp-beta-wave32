@@ -23,7 +23,7 @@
 | **Prefill (`pp512`)** | `-b 2048 -ub 2048 -lm dio -lzm on -t 8` | **`3,207.74 ± 46.18 tok/s`** |
 | **Raw Decode (`tg128`)** | `-lm auto --prio 2 --poll 100` | **`140.79 ± 0.77 tok/s`** *(up from `137.96` in `v0.1`)* |
 | **Long Context (`64K / 224K`)** | `-lm auto --prio 2 --poll 100` (`q8_0/q8_0`) | **`102.27 ± 3.13`** (`tg32 @ 64K`) / **`81.37 ± 4.62 tok/s`** (`tg16 @ 224K`) |
-| **Speculative (`draft-mtp`)** | `n_max=2`, `--backend-sampling -ctkd f16 -ctvd f16 --prio 2 --poll 100` | **`175.2 tok/s`** *(greedy `n=300`, 63.5% accept; `183.2–188.9` on structured prompts)* |
+| **Speculative (`draft-mtp`)** | `n_max=2`, `--backend-sampling -lzm on -ctkd f16 -ctvd f16 --prio 2 --poll 100` | **`183.2 tok/s`** *(`179.5–183.2 tok/s` greedy `-n 300`, 63.5% accept)* |
 | **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT`, `MUL_MAT_ID`, `MUL_MAT_FUSION`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) |
 
 *Tested with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`.*
@@ -75,7 +75,7 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
   -ot "per_layer_token_embd=CPU" -ngl 99 -ngld 99 `
   -fa 1 -ctk q8_0 -ctv q8_0 -ctkd f16 -ctvd f16 `
   -c 8192 --ctx-checkpoints 0 -b 2048 -ub 2048 `
-  -lm auto --prio 2 --poll 100 `
+  -lzm on -lm auto --prio 2 --poll 100 `
   --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 `
   -p "Explain RDNA 3 Wave32 scheduling:"
 ```

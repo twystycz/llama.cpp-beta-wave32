@@ -31,7 +31,7 @@ pp2048  ████████████████████████
 pp512   ██████████████████████████░░░░░░░░░░░░░░  3,207.7 tok/s  (+20.8 vs v0.1)
 
 DECODE (d=0 & 224K, -lm auto --prio 2 --poll 100)
-MTP n=2 ███████████████████████████████████░░░░░    175.2 tok/s  (greedy n=300, 63.5% accept)
+MTP n=2 █████████████████████████████████████░░░    183.2 tok/s  (-lzm on greedy n=300, 63.5% accept)
 Raw tg  ████████████████████████████░░░░░░░░░░░░    140.8 tok/s  (+2.8 vs v0.1)
 224K tg ████████████████░░░░░░░░░░░░░░░░░░░░░░░░     81.4 tok/s  (q8_0/q8_0 @ 229,248)
 ```
@@ -43,7 +43,7 @@ Raw tg  ████████████████████████
 | **Raw Decode `tg128`** | `-p 0 -n 128 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100 -r 5` | **`140.79 ± 0.77 tok/s`** |
 | **Long Context `64K`** | `-p 512 -n 32 -d 65536 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | **`1,485.04`** / **`102.27 ± 3.13 tok/s`** |
 | **Long Context `224K`** | `-p 0 -n 16 -d 229248 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | **`81.37 ± 4.62 tok/s`** |
-| **Speculative `draft-mtp`** | `-ctkd f16 -ctvd f16 -c 8192 --ctx-checkpoints 0 -lm auto --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 --temp 0 --seed 42 --prio 2 --poll 100` (`-n 300`) | **`175.2 tok/s`** (`63.5%` accept) |
+| **Speculative `draft-mtp`** | `-lzm on -ctkd f16 -ctvd f16 -c 8192 --ctx-checkpoints 0 -lm auto --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 --temp 0 --seed 42 --prio 2 --poll 100` (`-n 300`) | **`183.2 tok/s`** (`179.5–183.2`, `63.5%` accept) |
 | **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) |
 
 ---
@@ -77,7 +77,7 @@ Prebuilt binaries are attached as **`llama-beta-wave32-win-gfx1100.zip`** (`llam
   -ot "per_layer_token_embd=CPU" -ngl 99 -ngld 99 `
   -fa 1 -ctk q8_0 -ctv q8_0 -ctkd f16 -ctvd f16 `
   -c 8192 --ctx-checkpoints 0 -b 2048 -ub 2048 `
-  -lm auto --prio 2 --poll 100 `
+  -lzm on -lm auto --prio 2 --poll 100 `
   --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 `
   -p "Explain RDNA 3 Wave32 scheduling:"
 ```
@@ -97,7 +97,7 @@ Prebuilt binaries are attached as **`llama-beta-wave32-win-gfx1100.zip`** (`llam
 
 | Track | Current (`v0.2`) | Target | Next Focus |
 | :--- | :---: | :---: | :--- |
-| **Speculative `draft-mtp`** | `175.2 tok/s` *(greedy)* | **`190–200+ tok/s`** | Optimize `ctx_dft` `Q6_K` `output.weight` & host/device sync gaps |
+| **Speculative `draft-mtp`** | `183.2 tok/s` *(greedy `-lzm on`)* | **`195–205+ tok/s`** | Optimize `ctx_dft` `Q6_K` `output.weight` & host/device sync gaps |
 | **Raw Decode (`tg128`)** | **`140.79 tok/s`** | `145+ tok/s` | Custom multi-op decode graph fusions |
 | **Prefill (`pp2048`)** | **`4,532.91 tok/s`** | `4,700–5,000 tok/s` | Remaining prefill kernel & launch bottlenecks (`ple_conv1d`, `CONCAT`) |
 | **Long Context (`64K / 224K`)** | **`102.3 / 81.4 tok/s`** | `90+ tok/s` (`224K`) | Sparse QSA indexer / gather optimizations |
