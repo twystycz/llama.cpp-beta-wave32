@@ -33,15 +33,7 @@
 
 ## Architecture & Key Changes
 
-```mermaid
-flowchart LR
-    P["Prompt Prefill (pp2048)"] --> P1["GDN WMMA #pragma unroll 1\n(eliminates 265-VGPR spill)"]
-    P --> P2["Q3_K MMQ gate+up+GLU Fusion\n(mmq.cuh / fusion.cu)"]
-    D["Token Decode (tg128)"] --> D1["Paired-Row K=512 MMVQ\n& Multi-Token MoE"]
-    D --> D2["BF16 128-bit Vec + NT Loads\n(Infinity Cache)"]
-    D --> D3["2-Stage Argmax + top_k(1)\nFast Path"]
-    S["Speculative (draft-mtp)"] --> S1["Deferred MTP Verify\n(speculative.cpp / server-context)"]
-```
+![Wave32 Architecture Overview](docs/assets/arch-wave32.svg)
 
 | Area | Files | What Changed |
 | :--- | :--- | :--- |
