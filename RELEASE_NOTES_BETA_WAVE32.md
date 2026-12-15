@@ -66,6 +66,7 @@ Raw tg  ████████████████████████
 ## Quick Start & Windows Binaries
 
 Prebuilt binaries are attached as **`llama-beta-wave32-win-gfx1100.zip`** (`llama-cli`, `llama-bench`, `llama-server`, `llama-quantize`, and core DLLs).
+- **SHA-256:** `AC5B37900C5A06DBF383D206106A46D924FF522EB463160E9105C6FD77B3BB72`
 
 > **Requirements:**
 > - **GPU:** `gfx1100` (RX 7900 series) with **AMD HIP SDK 6.4** runtime (`hipblas.dll`, `amdhip64_6.dll`) on `PATH` *(not bundled)*.

@@ -7,7 +7,7 @@
 [![ROCm](https://img.shields.io/badge/ROCm-6.4_HIP-0f172a?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
 
-**Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github.com/ggml-org/llama.cpp)** — tuned for **Qwen4-35B-A3B** (MoE + Gated DeltaNet + QSA) on a single **RX 7900 XTX (24 GB)** under Windows 11.
+**Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github.com/ggml-org/llama.cpp) (`756aea7`)** — tuned for **Qwen4-35B-A3B** (MoE + Gated DeltaNet + QSA) on a single **RX 7900 XTX (24 GB)** under Windows 11.
 
 </div>
 
