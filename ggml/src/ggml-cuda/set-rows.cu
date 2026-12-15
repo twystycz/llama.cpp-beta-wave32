@@ -3,6 +3,82 @@
 
 typedef void (*set_rows_kernel_t)(const char * src, char * dst);
 
+// Warp-parallel Q8_0 set_rows kernel (one 32-lane warp per 32-element block_q8_0)
+template <typename src_t, typename idx_t>
+static __global__ void k_set_rows_q8_0_warp(const src_t * __restrict__ src0,
+                                            const idx_t * __restrict__ src1,
+                                            block_q8_0 * __restrict__ dst,
+                                            const int64_t ne_total,
+                                            const int64_t ne10,
+                                            const int64_t ne11,
+                                            const int64_t ne12,
+                                            const int64_t ne13,
+                                            const int64_t s01,
+                                            const int64_t s02,
+                                            const int64_t s03,
+                                            const int64_t s10,
+                                            const int64_t s11,
+                                            const int64_t s12,
+                                            const int64_t s1,
+                                            const int64_t s2,
+                                            const int64_t s3,
+                                            const uint3   ne00,
+                                            const uint3   ne01,
+                                            const uint3   ne02,
+                                            const uint3   ne11_fd,
+                                            const uint3   ne12_fd) {
+    const int64_t global_tid = int64_t(blockDim.x) * blockIdx.x + threadIdx.x;
+    const int64_t i          = global_tid / QK8_0;
+    const int     lane       = (int) (threadIdx.x & (QK8_0 - 1));
+
+    if (i >= ne_total) {
+        return;
+    }
+
+    const int64_t i_base = i * QK8_0;
+    uint32_t      tmp    = (uint32_t) i_base;
+    uint2         div_mod;
+
+    div_mod           = fast_div_modulo(tmp, ne00);
+    const int64_t i00 = div_mod.y;
+    tmp               = div_mod.x;
+
+    div_mod           = fast_div_modulo(tmp, ne01);
+    const int64_t i01 = div_mod.y;
+    tmp               = div_mod.x;
+
+    div_mod           = fast_div_modulo(tmp, ne02);
+    const int64_t i02 = div_mod.y;
+    const int64_t i03 = div_mod.x;
+
+    const int64_t i12 = fastmodulo((uint32_t) i03, ne12_fd);
+    const int64_t i11 = fastmodulo((uint32_t) i02, ne11_fd);
+    const int64_t i10 = i01;
+
+    ggml_cuda_pdl_sync();
+    const int64_t dst_row = *(src1 + i10*s10 + i11*s11 + i12*s12);
+
+    const src_t * src0_row    = src0 + i01*s01 + i02*s02 + i03*s03;
+    block_q8_0  * dst_row_ptr = dst + (dst_row*s1 + i02*s2 + i03*s3) / sizeof(block_q8_0);
+
+    const src_t * src_block = src0_row + i00;
+    block_q8_0  * dst_block = dst_row_ptr + i00 / QK8_0;
+
+    const float v    = ggml_cuda_cast<float>(src_block[lane]);
+    const float amax = warp_reduce_max<QK8_0>(fabsf(v));
+    const float d    = amax / ((1 << 7) - 1);
+    const float id   = d ? 1.0f / d : 0.0f;
+    dst_block->qs[lane] = roundf(v * id);
+    if (lane == 0) {
+        dst_block->d = d;
+    }
+
+    GGML_UNUSED(ne10);
+    GGML_UNUSED(ne11);
+    GGML_UNUSED(ne12);
+    GGML_UNUSED(ne13);
+}
+
 // Generic quantized set_rows kernel template
 template <typename src_t, typename idx_t, typename block_type, int qk, void (*quantize_func)(const float *, block_type *)>
 static __global__ void k_set_rows_quant(const src_t * __restrict__ src0,
@@ -114,6 +190,19 @@ static void set_rows_cuda_quant(
         const uint3 ne11_fd = init_fastdiv_values((uint32_t) ne11);
         const uint3 ne12_fd = init_fastdiv_values((uint32_t) ne12);
 
+        if constexpr (std::is_same_v<block_type, block_q8_0> && qk == QK8_0) {
+            constexpr int block_threads = 128;
+            const int64_t num_blocks_w = (ne_total * QK8_0 + block_threads - 1) / block_threads;
+            if (num_blocks_w <= INT32_MAX) {
+                const dim3 grid_w((unsigned int) num_blocks_w);
+                const dim3 block_w(block_threads);
+                const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_w, block_w, 0, stream);
+                ggml_cuda_kernel_launch(k_set_rows_q8_0_warp<src_t, idx_t>, launch_params,
+                    src0_d, src1_d, dst_d, ne_total, ne10, ne11, ne12, ne13, s01, s02, s03, s10, s11, s12,
+                    s1, s2, s3, ne00_fd, ne01_fd, ne02_fd, ne11_fd, ne12_fd);
+                return;
+            }
+        }
         k_set_rows_quant<src_t, idx_t, block_type, qk, quantize_func><<<grid_size, block_size, 0, stream>>>(
             src0_d, src1_d, dst_d, ne_total, ne10, ne11, ne12, ne13, s01, s02, s03, s10, s11, s12, s1, s2, s3, ne00_fd,
             ne01_fd, ne02_fd, ne11_fd, ne12_fd);
