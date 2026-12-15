@@ -1222,12 +1222,11 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1_base(
     }
 
     const int8_t * scales = bq6_K->scales + scale_offset;
-    int8_t scales_local[VDR_Q6_K_Q8_1_MMVQ];
+    int8_t scales_local[8] = {};
     if constexpr (nt) {
-#pragma unroll
-        for (int j = 0; j < VDR_Q6_K_Q8_1_MMVQ; ++j) {
-            scales_local[j] = ggml_cuda_nt_load(scales + j);
-        }
+        // vec_dot_q6_K_q8_1_impl_mmvq indexes scales[4 * i] for i in [0, QR6_K).
+        scales_local[0] = ggml_cuda_nt_load(scales + 0);
+        scales_local[4] = ggml_cuda_nt_load(scales + 4);
     }
 
     int    u[VDR_Q6_K_Q8_1_MMVQ*QR6_K];

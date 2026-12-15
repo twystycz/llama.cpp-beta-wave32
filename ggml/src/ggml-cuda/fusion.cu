@@ -3381,7 +3381,7 @@ static bool ggml_cuda_match_hc_post_rms_norm_mul(
         return false;
     }
     if (x_in->ne[0] != 2048 || residual->ne[0] != 2048 || residual->ne[1] != 4 ||
-            residual->ne[2] < 1 || residual->ne[2] > 8 || residual->ne[3] != 1 ||
+            residual->ne[2] < 1 || residual->ne[2] > 8192 || residual->ne[3] != 1 ||
             x_in->type != GGML_TYPE_F32 || residual->type != GGML_TYPE_F32 || inject->type != GGML_TYPE_F32) {
         return false;
     }

@@ -2196,6 +2196,10 @@ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
     } else if (prec == GGML_PREC_F32) {
         compute_type = GGML_TYPE_F32;
     }
+    if (GGML_CUDA_CC_IS_RDNA3(cc) && compute_type == GGML_TYPE_F32 && src0->type == GGML_TYPE_F32 &&
+            src1->type == GGML_TYPE_F32 && src1->ne[1] > 32 && fast_bf16_hardware_available(cc)) {
+        compute_type = GGML_TYPE_BF16;
+    }
 
     const char * env_c = getenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE");
     if (env_c != nullptr) {
