@@ -13,15 +13,15 @@
 
 ---
 
-## Live Terminal Capture (`2,293.2 tok/s` Prefill · `180.5 tok/s` `draft-mtp`)
+## Live Terminal Capture (`4,534.7 tok/s` Prefill · `148.2 tok/s` Raw · `200.8 tok/s` `draft-mtp`)
 
 <div align="center">
 
-![llama-cli 2.3K prefill and 180.5 tok/s draft-mtp streaming on Windows](docs/assets/demo-mtp-180tps.gif)
+![llama-bench 4,534.7 tok/s pp2048 and llama-cli 200.8 tok/s draft-mtp on Windows](docs/assets/demo-mtp-200tps.gif)
 
 </div>
 
-*Unedited Windows Terminal capture of `llama-cli.exe` ingesting a `1,657`-token prompt at **`2,293.2 tok/s`** and streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`180.5 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lm dio --prio 2 --poll 100 --backend-sampling -n 1050`).*
+*Unedited Windows Terminal capture showing `llama-bench.exe` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`, `-t 16 -lm dio`) followed by `llama-cli.exe` streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`200.8 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lzm on -lm dio --prio 2 --poll 100 --backend-sampling -n 750`).*
 
 ---
 

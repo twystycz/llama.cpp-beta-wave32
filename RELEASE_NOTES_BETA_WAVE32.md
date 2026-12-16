@@ -18,6 +18,14 @@
 
 Custom RDNA 3 (`gfx1100`) Wave32 fork of `llama.cpp` (`756aea7`), tuned for high-throughput MoE inference and speculative decoding on a single **24 GB RX 7900 XTX** under Windows 11 ROCm 6.4 HIP.
 
+<div align="center">
+
+![llama-bench 4,534.7 tok/s pp2048 and llama-cli 200.8 tok/s draft-mtp on Windows](https://raw.githubusercontent.com/twystycz/llama.cpp-beta-wave32/beta-wave32/docs/assets/demo-mtp-200tps.gif)
+
+</div>
+
+*Unedited Windows Terminal capture: `llama-bench` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`) + `llama-cli` streaming `draft-mtp` at **`200.8 tok/s`**.*
+
 ---
 
 ## Performance Snapshot (`v0.2` vs Stock `756aea7`)
