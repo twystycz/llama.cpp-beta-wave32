@@ -13,7 +13,7 @@
 
 ---
 
-## Live Terminal Capture (`4,520.1 tok/s` Prefill · `146.9 tok/s` Raw · `201.2 tok/s` `draft-mtp`)
+## Live Demo — `4,520.1 tok/s` Prefill · `146.9` Raw · `201.2` `draft-mtp`
 
 <div align="center">
 
