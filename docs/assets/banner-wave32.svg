@@ -35,13 +35,13 @@
   <!-- Clean 4-stat strip evenly balanced across full width -->
   <g transform="translate(56, 162)">
     <text x="0" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Prefill (pp2048)</text>
-    <text x="0" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">4,556.0 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
+    <text x="0" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">4,551.0 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
 
     <text x="290" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Raw Decode (tg128)</text>
-    <text x="290" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">140.3 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
+    <text x="290" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">148.9 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
 
     <text x="580" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Speculative (draft-mtp)</text>
-    <text x="580" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#ff9f0a">198.8 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
+    <text x="580" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#ff9f0a">204.7 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>
 
     <text x="870" y="14" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">224K Decode (q8_0)</text>
     <text x="870" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#f5f5f7">81.4 <tspan font-size="13" font-weight="400" fill="#86868b">tok/s</tspan></text>

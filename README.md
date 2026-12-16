@@ -13,15 +13,15 @@
 
 ---
 
-## Live `draft-mtp` Terminal Capture (`198.8 tok/s`)
+## Live Terminal Capture (`2,293.2 tok/s` Prefill · `180.5 tok/s` `draft-mtp`)
 
 <div align="center">
 
-![llama-cli streaming draft-mtp at 198.8 tok/s on Windows](docs/assets/demo-mtp-180tps.gif)
+![llama-cli 2.3K prefill and 180.5 tok/s draft-mtp streaming on Windows](docs/assets/demo-mtp-180tps.gif)
 
 </div>
 
-*Unedited Windows Terminal capture of `llama-cli.exe` streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` (`n_max=2`, `--backend-sampling -lzm on -lm dio --prio 2 --poll 100 -n 750`).*
+*Unedited Windows Terminal capture of `llama-cli.exe` ingesting a `1,657`-token prompt at **`2,293.2 tok/s`** and streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`180.5 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lm dio --prio 2 --poll 100 --backend-sampling -n 1050`).*
 
 ---
 
@@ -31,13 +31,13 @@
 
 | Workload | Configuration | Stock `llama.cpp` (`756aea7`) | `v0.2-beta-wave32` | Speedup |
 | :--- | :--- | ---: | ---: | ---: |
-| **Prefill `pp2048 @ d=0`** | `-p 2048 -b 2048 -ub 2048 -lm dio --prio 2 --poll 100` | `2,356.87 ± 22.31 tok/s` | **`4,555.96 ± 17.81 tok/s`** | **`1.93×`** |
-| **Prefill `pp512 @ d=0`** | `-p 512 -b 2048 -ub 2048 -lm dio --prio 2 --poll 100` | `1,743.04 ± 76.56 tok/s` | **`3,207.74 ± 46.18 tok/s`** | **`1.84×`** |
-| **Prefill `pp2048 @ 64K`** | `-p 2048 -d 65536 -b 2048 -ub 2048 -lm auto` *(warmed)* | `1,034.69 ± 4.37 tok/s` | **`3,521.63 tok/s`** | **`3.40×`** |
-| **Prefill `pp2048 @ 128K`** | `-p 2048 -d 131072 -b 2048 -ub 2048 -lm auto` *(warmed)* | `647.62 ± 1.35 tok/s` | **`3,124.23 ± 33.50 tok/s`** | **`4.82×`** |
-| **Raw Decode `tg128 @ d=0`** | `-p 0 -n 128 -lm auto --prio 2 --poll 100` | `113.55 ± 1.17 tok/s` | **`140.31 ± 1.23 tok/s`** | **`1.24×`** |
-| **Long Context Decode (`64K / 224K`)** | `-lm auto --prio 2 --poll 100` (`q8_0/q8_0`) | — | **`108.36 ± 3.46`** (`tg32 @ 64K`) / **`81.37 ± 4.62 tok/s`** (`tg16 @ 224K`) | — |
-| **Speculative `draft-mtp` (`n_max=2`)** | `--backend-sampling -lzm on -ctkd f16 -ctvd f16 --prio 2 --poll 100` | `142.5 tok/s` (`-n 300 -lm auto`) | **`177.1`** (`-n 300 -lm auto`) / **`198.8 tok/s`** (`-n 750 -lm dio`) | **`1.24×–1.40×`** |
+| **Prefill `pp2048 @ d=0`** | `-p 2048 -b 2048 -ub 2048 -t 16 -lm dio --prio 2 --poll 100` | `2,356.87 ± 22.31 tok/s` | **`4,551.04 ± 65.29 tok/s`** | **`1.93×`** |
+| **Prefill `pp512 @ d=0`** | `-p 512 -b 2048 -ub 2048 -t 16 -lm dio --prio 2 --poll 100` | `1,743.04 ± 76.56 tok/s` | **`2,968.58 ± 146.99 tok/s`** | **`1.70×`** |
+| **Prefill `pp2048 @ 64K`** | `-p 2048 -d 65536 -b 2048 -ub 2048 -t 16 -lm dio --prio 2 --poll 100` | `1,034.69 ± 4.37 tok/s` | **`3,535.86 ± 20.81 tok/s`** | **`3.42×`** |
+| **Prefill `pp2048 @ 128K`** | `-p 2048 -d 131072 -b 2048 -ub 2048 -t 16 -lm dio --prio 2 --poll 100` | `647.62 ± 1.35 tok/s` | **`3,148.91 ± 46.62 tok/s`** | **`4.86×`** |
+| **Raw Decode `tg128 @ d=0`** | `-p 0 -n 128 -t 16 -lzm on -lm auto/dio --prio 2 --poll 100` | `113.55 ± 1.17 tok/s` | **`148.44 ± 0.80`** / **`148.87 ± 0.20 tok/s`** | **`1.31×`** |
+| **Long Context Decode (`64K / 128K / 224K`)** | `-lm dio/auto --prio 2 --poll 100` (`q8_0/q8_0`) | — | **`111.27`** (`64K`) / **`99.25`** (`128K`) / **`81.37 tok/s`** (`224K`) | — |
+| **Speculative `draft-mtp` (`n_max=2`)** | `-t 8 -tb 16 --backend-sampling -ctkd f16 -ctvd f16 --prio 2 --poll 100` | `142.5 tok/s` (`-n 300 -lm auto`) | **`189.8`** (`-n 300 -lm auto`) / **`198.5–204.7 tok/s`** (`-n 750 -lm dio`) | **`1.33×–1.44×`** |
 | **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | — | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) | — |
 
 *Tested on Windows 11 · ROCm 6.4 HIP with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`.*
@@ -80,14 +80,15 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
   -md <mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf> `
   -ot "per_layer_token_embd=CPU" -ngl 99 -ngld 99 `
   -fa 1 -ctk q8_0 -ctv q8_0 -ctkd f16 -ctvd f16 `
-  -c 8192 --ctx-checkpoints 0 -b 2048 -ub 2048 `
-  -lzm on -lm auto --prio 2 --poll 100 `
+  -c 8192 --ctx-checkpoints 0 -b 2048 -ub 2048 -t 8 -tb 16 `
+  -lm dio --prio 2 --poll 100 `
   --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 `
   -p "Explain RDNA 3 Wave32 scheduling:"
 ```
 
+- **Always set `-tb 16` (`-t 16` in `llama-bench`)** when `per_layer_token_embd=CPU` is enabled; omitting it cuts `pp2048` nearly in half (`4,551` → `2,557 tok/s`).
 - **Always use `--prio 2 --poll 100`** on Windows for decode and benchmarks to prevent scheduler/DPM drops into the `110–128 tok/s` range.
-- **Use `-lm auto`** for interactive chat and `>=32K` context; use **`-lm dio`** only for isolated `d=0` prefill benchmarks or short-context `draft-mtp` runs.
+- **Use `-lm dio` (or `-lm auto --no-mmap`)** and **omit `-lzm on`** when ingesting large prompts at `>=32K` depth (`-lzm on` + mmap throttles `64K`/`128K` `pp2048` down to `~2,200 tok/s`).
 - **Keep `-ctkd f16 -ctvd f16`** for `draft-mtp` (`q4_0` draft KV produces NaN draft probabilities on HIP).
 
 ---
@@ -96,6 +97,6 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 
 - **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details and `GGML_HIP_NO_*` runtime kill switches.
 - **Test Status:** `test-backend-ops -b ROCm0` passes on `MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID` (`1518/1518`), `GATED_DELTA_NET`, `DSV4_HC_PRE`, `DSV4_HC_POST`, `CONCAT`, `ROPE`, `RMS_NORM`, `ARGMAX`, and `SET_ROWS`, with `0` `hsk=256` failures in `FLASH_ATTN_EXT`; `test-qwen4-hip-kernels` passes all Qwen4 fused kernel checks (`1e-7`–`3.6e-6`) with an inherited `7.85e-3` tolerance diff on the multi-slot `Q4_K` `nt=16` hipGraph bucket test.
-- **Next Targets:** `ctx_dft` `Q6_K` `output.weight` / MTP host-sync reduction (`205+ tok/s` MTP), pushing `d=0` `pp2048` toward `4,800–5,000 tok/s`, and cutting `128K` QSA/indexer overhead (`FLASH_ATTN_EXT` `122.6 ms`, `LIGHTNING_INDEXER` `72.1 ms`, `TOP_K` + `TOP_K_MASK` `27.0 ms`).
+- **Next Targets:** Skip uncropped `248K` `lm_head` on `n_outputs == 0` prefill ubatches in `qwen4exp.cpp` (prevents `4,065 MiB` VRAM spike on multi-ubatch `--backend-sampling --spec-type draft-mtp` prompts `>2K`), `ctx_dft` `Q6_K` `output.weight` / MTP host-sync reduction (`210+ tok/s` MTP), pushing `d=0` `pp2048` toward `4,800–5,000 tok/s`, and cutting `128K` QSA/indexer overhead (`FLASH_ATTN_EXT` `122.6 ms`, `LIGHTNING_INDEXER` `72.1 ms`, `TOP_K` + `TOP_K_MASK` `27.0 ms`).
 
 Upstream documentation: [docs/build.md](docs/build.md) · [tools/server/README.md](tools/server/README.md) · [LICENSE](LICENSE)
