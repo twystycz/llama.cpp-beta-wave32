@@ -13,15 +13,15 @@
 
 ---
 
-## Live Terminal Capture (`4,534.7 tok/s` Prefill · `148.2 tok/s` Raw · `200.8 tok/s` `draft-mtp`)
+## Live Terminal Capture (`4,520.1 tok/s` Prefill · `146.9 tok/s` Raw · `201.2 tok/s` `draft-mtp`)
 
 <div align="center">
 
-![llama-bench 4,534.7 tok/s pp2048 and llama-cli 200.8 tok/s draft-mtp on Windows](docs/assets/demo-mtp-200tps.gif)
+![llama-cli 201.2 tok/s draft-mtp and llama-bench 4,520.1 tok/s pp2048 on Windows](docs/assets/demo-wave32-v02.gif)
 
 </div>
 
-*Unedited Windows Terminal capture showing `llama-bench.exe` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`, `-t 16 -lm dio`) followed by `llama-cli.exe` streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`200.8 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lzm on -lm dio --prio 2 --poll 100 --backend-sampling -n 750`). Note: the `llama-cli` segment uses a short 16-token `-p` prompt, so its `Prompt: 126.9 t/s` readout reflects one-time first-token hipGraph/context warmup rather than steady-state prefill (on a `1.66K` prompt in `llama-cli` with `draft-mtp` + `--backend-sampling`, prompt ingestion measures **`2,391.7 tok/s`** alongside `184.0 tok/s` generation).*
+*Unedited Windows Terminal capture showing `llama-cli.exe` streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`201.2 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lzm on -lm dio --prio 2 --poll 100 --backend-sampling -n 750`), followed by `llama-bench.exe` measuring **`pp2048 = 4,520.09 tok/s`** and **`tg128 = 146.90 tok/s`** (`-t 16 -lm dio`). The `llama-cli` segment uses a short 16-token `-p` prompt (`Prompt: 117.8 t/s` reflects first-token hipGraph/context warmup over 16 tokens; on a `1.66K` prompt with `draft-mtp` + `--backend-sampling`, `llama-cli` measures **`2,391.7 tok/s`** prompt ingestion alongside `184.0 tok/s` generation).*
 
 ---
 

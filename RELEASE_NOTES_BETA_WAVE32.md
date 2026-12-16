@@ -20,11 +20,11 @@ Custom RDNA 3 (`gfx1100`) Wave32 fork of `llama.cpp` (`756aea7`), tuned for high
 
 <div align="center">
 
-![llama-bench 4,534.7 tok/s pp2048 and llama-cli 200.8 tok/s draft-mtp on Windows](https://raw.githubusercontent.com/twystycz/llama.cpp-beta-wave32/beta-wave32/docs/assets/demo-mtp-200tps.gif)
+![llama-cli 201.2 tok/s draft-mtp and llama-bench 4,520.1 tok/s pp2048 on Windows](https://raw.githubusercontent.com/twystycz/llama.cpp-beta-wave32/beta-wave32/docs/assets/demo-wave32-v02.gif)
 
 </div>
 
-*Unedited Windows Terminal capture: `llama-bench` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`) + `llama-cli` streaming `draft-mtp` at **`200.8 tok/s`**. The `llama-cli` segment uses a short 16-token `-p` prompt, so its `Prompt: 126.9 t/s` readout reflects first-token hipGraph/context warmup over 16 tokens rather than steady-state prefill (on a `1.66K` prompt with `draft-mtp` + `--backend-sampling`, `llama-cli` measures **`2,391.7 tok/s`** prompt ingestion + `184.0 tok/s` generation).*
+*Unedited Windows Terminal capture: `llama-cli` streaming `draft-mtp` at **`201.2 tok/s`** + `llama-bench` measuring **`pp2048 = 4,520.09 tok/s`** and **`tg128 = 146.90 tok/s`**. The `llama-cli` segment uses a short 16-token `-p` prompt (`Prompt: 117.8 t/s` reflects first-token warmup over 16 tokens; on a `1.66K` prompt with `draft-mtp` + `--backend-sampling`, `llama-cli` measures **`2,391.7 tok/s`** prompt ingestion + `184.0 tok/s` generation).*
 
 ---
 
