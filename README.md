@@ -41,7 +41,7 @@
 | **Combined `1.66K` Prompt + MTP (`llama-cli`)** | `-f prompt_1.66k -t 8 -tb 16 -lm dio --prio 2 --poll 100 --backend-sampling -n 1050` | — | **`2,391.7 tok/s` prompt · `184.0 tok/s` gen** | — |
 | **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | — | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) | — |
 
-*Tested on Windows 11 · ROCm 6.4 HIP with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`.*
+*Tested on Windows 11 · ROCm 6.4 HIP with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`. For `draft-mtp`, `-n 300 -lm auto` (`189.8 tok/s`) vs `-n 750 -lm dio` (`198.5–204.7 tok/s`) vs `1.66K` prompt `-n 1050` (`184.0 tok/s`) differ by generation length (longer C++ code output amortizes initial thinking/warmup), load mode (`-lm dio` avoids mmap paging), and KV depth.*
 
 ---
 
