@@ -21,7 +21,7 @@
 
 </div>
 
-*Unedited Windows Terminal capture showing `llama-bench.exe` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`, `-t 16 -lm dio`) followed by `llama-cli.exe` streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`200.8 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lzm on -lm dio --prio 2 --poll 100 --backend-sampling -n 750`).*
+*Unedited Windows Terminal capture showing `llama-bench.exe` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`, `-t 16 -lm dio`) followed by `llama-cli.exe` streaming `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) with `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`200.8 tok/s`** (`n_max=2`, `-t 8 -tb 16 -lzm on -lm dio --prio 2 --poll 100 --backend-sampling -n 750`). Note: the `llama-cli` segment uses a short 16-token `-p` prompt, so its `Prompt: 126.9 t/s` readout reflects one-time first-token hipGraph/context warmup rather than steady-state prefill (on a `1.66K` prompt in `llama-cli` with `draft-mtp` + `--backend-sampling`, prompt ingestion measures **`2,391.7 tok/s`** alongside `184.0 tok/s` generation).*
 
 ---
 
@@ -38,6 +38,7 @@
 | **Raw Decode `tg128 @ d=0`** | `-p 0 -n 128 -t 16 -lzm on -lm auto/dio --prio 2 --poll 100` | `113.55 ± 1.17 tok/s` | **`148.44 ± 0.80`** / **`148.87 ± 0.20 tok/s`** | **`1.31×`** |
 | **Long Context Decode (`64K / 128K / 224K`)** | `-lm dio/auto --prio 2 --poll 100` (`q8_0/q8_0`) | — | **`111.27`** (`64K`) / **`99.25`** (`128K`) / **`81.37 tok/s`** (`224K`) | — |
 | **Speculative `draft-mtp` (`n_max=2`)** | `-t 8 -tb 16 --backend-sampling -ctkd f16 -ctvd f16 --prio 2 --poll 100` | `142.5 tok/s` (`-n 300 -lm auto`) | **`189.8`** (`-n 300 -lm auto`) / **`198.5–204.7 tok/s`** (`-n 750 -lm dio`) | **`1.33×–1.44×`** |
+| **Combined `1.66K` Prompt + MTP (`llama-cli`)** | `-f prompt_1.66k -t 8 -tb 16 -lm dio --prio 2 --poll 100 --backend-sampling -n 1050` | — | **`2,391.7 tok/s` prompt · `184.0 tok/s` gen** | — |
 | **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | — | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) | — |
 
 *Tested on Windows 11 · ROCm 6.4 HIP with `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M.gguf`, `-ngl 99 -fa 1 -ctk q8_0 -ctv q8_0 -ot "per_layer_token_embd=CPU"`.*

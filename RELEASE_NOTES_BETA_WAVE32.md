@@ -24,7 +24,7 @@ Custom RDNA 3 (`gfx1100`) Wave32 fork of `llama.cpp` (`756aea7`), tuned for high
 
 </div>
 
-*Unedited Windows Terminal capture: `llama-bench` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`) + `llama-cli` streaming `draft-mtp` at **`200.8 tok/s`**.*
+*Unedited Windows Terminal capture: `llama-bench` (`pp2048 = 4,534.70 tok/s`, `tg128 = 148.16 tok/s`) + `llama-cli` streaming `draft-mtp` at **`200.8 tok/s`**. The `llama-cli` segment uses a short 16-token `-p` prompt, so its `Prompt: 126.9 t/s` readout reflects first-token hipGraph/context warmup over 16 tokens rather than steady-state prefill (on a `1.66K` prompt with `draft-mtp` + `--backend-sampling`, `llama-cli` measures **`2,391.7 tok/s`** prompt ingestion + `184.0 tok/s` generation).*
 
 ---
 
@@ -58,7 +58,7 @@ Deep Context (64K/128K/224K) █████████████████
 | **Deep Context Decode (`128K`)** | `-p 0 -n 32 -d 131072 -b 2048 -ub 2048 -t 16 -lzm on -lm auto --prio 2 --poll 100` | — | **`99.25 ± 2.40 tok/s`** | — |
 | **Deep Context Decode (`224K`)** | `-p 0 -n 16 -d 229248 -b 2048 -ub 2048 -lm auto --prio 2 --poll 100` | — | **`81.37 ± 4.62 tok/s`** | — |
 | **Speculative `draft-mtp` (`n_max=2`)** | `-t 8 -tb 16 -ctkd f16 -ctvd f16 -c 8192 --ctx-checkpoints 0 --backend-sampling --spec-type draft-mtp --spec-draft-n-max 2 --temp 0 --seed 42 --prio 2 --poll 100` | `142.5 tok/s` (`-n 300`) | **`189.8`** (`-n 300 -lm auto`) / **`198.5–204.7 tok/s`** (`-n 750 -lm dio`) | **`1.33×–1.44×`** |
-| **Combined `1.66K` Prompt + MTP (`llama-cli`)** | `-f prompt_1.66k -t 8 -tb 16 -lm dio --prio 2 --poll 100 --backend-sampling -n 1050` | — | **`2,293.2 tok/s` prompt · `180.5 tok/s` gen** | — |
+| **Combined `1.66K` Prompt + MTP (`llama-cli`)** | `-f prompt_1.66k -t 8 -tb 16 -lm dio --prio 2 --poll 100 --backend-sampling -n 1050` | — | **`2,391.7 tok/s` prompt · `184.0 tok/s` gen** | — |
 | **Op Verification** | `test-backend-ops -b ROCm0` (`MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID`, `GDN`, `HC`, `CONCAT`, `ROPE`, `RMS_NORM`, `SET_ROWS`, `ARGMAX`) | — | **All `OK`** (`MUL_MAT_ID` `1518/1518`, `FLASH_ATTN_EXT` `0` `hsk=256` fails) | — |
 
 ---
