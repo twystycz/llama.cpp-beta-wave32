@@ -119,4 +119,5 @@ Prebuilt binaries are attached as **`llama-beta-wave32-win-gfx1100.zip`** (`llam
 | **Prefill (`pp2048 @ d=0`)** | **`4,551.04 tok/s`** | `4,700–5,000 tok/s` | Remaining prefill kernel & launch bottlenecks (`ple_conv1d`, `CONCAT`) |
 | **Long Context (`64K / 128K / 224K`)** | **`3,535.9 / 3,148.9`** (`pp2048`) · **`111.3 / 99.3 / 81.4`** (`tg`) | `90+ tok/s` (`224K tg`) | Cut 128K QSA sinks (`FLASH_ATTN_EXT` `122.6 ms`, `LIGHTNING_INDEXER` `72.1 ms`, `TOP_K`+`TOP_K_MASK` `27.0 ms`) |
 
+> **Next Update (`v0.3`):** Switching speculative decoding to **D2Flash + Bucketed HIP graphs**.  
 > **Beta Notes:** Per-kernel kill switches (`GGML_HIP_NO_*`) are documented in `git log`. Minor greedy output differences vs. upstream may occur on long generations due to fused FP32 reassociation.

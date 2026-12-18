@@ -96,7 +96,7 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 
 ## Caveats & Roadmap
 
-- **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details and `GGML_HIP_NO_*` runtime kill switches.
+- **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details and `GGML_HIP_NO_*` runtime kill switches. **Next update (`v0.3`):** switching speculative decoding to **D2Flash + Bucketed HIP graphs**.
 - **Test Status:** `test-backend-ops -b ROCm0` passes on `MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID` (`1518/1518`), `GATED_DELTA_NET`, `DSV4_HC_PRE`, `DSV4_HC_POST`, `CONCAT`, `ROPE`, `RMS_NORM`, `ARGMAX`, and `SET_ROWS`, with `0` `hsk=256` failures in `FLASH_ATTN_EXT`; `test-qwen4-hip-kernels` passes all Qwen4 fused kernel checks (`1e-7`–`3.6e-6`) with an inherited `7.85e-3` tolerance diff on the multi-slot `Q4_K` `nt=16` hipGraph bucket test.
 - **Next Targets:** Skip uncropped `248K` `lm_head` on `n_outputs == 0` prefill ubatches in `qwen4exp.cpp` (prevents `4,065 MiB` VRAM spike on multi-ubatch `--backend-sampling --spec-type draft-mtp` prompts `>2K`), `ctx_dft` `Q6_K` `output.weight` / MTP host-sync reduction (`210+ tok/s` MTP), pushing `d=0` `pp2048` toward `4,800–5,000 tok/s`, and cutting `128K` QSA/indexer overhead (`FLASH_ATTN_EXT` `122.6 ms`, `LIGHTNING_INDEXER` `72.1 ms`, `TOP_K` + `TOP_K_MASK` `27.0 ms`).
 
