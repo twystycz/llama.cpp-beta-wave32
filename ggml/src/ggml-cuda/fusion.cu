@@ -4209,6 +4209,23 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         return 4;
     }
 
+    {
+        static const bool no_rope_fwht = []() {
+            const char * e = std::getenv("GGML_HIP_NO_ROPE_FWHT");
+            return e != nullptr && std::atoi(e) != 0;
+        }();
+        if (!no_rope_fwht &&
+                ggml_can_fuse_subgraph(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_RESHAPE, GGML_OP_MUL_MAT }, { i + 4 }) &&
+                ggml_cuda_op_mul_mat_use_fwht(cgraph->nodes[i + 4]) &&
+                cgraph->nodes[i + 4]->src[0]->ne[0] == 128 &&
+                cgraph->nodes[i + 4]->src[1] == cgraph->nodes[i + 3] &&
+                ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE }, {})) {
+            if (ggml_cuda_op_rms_norm_mul_rope_fwht128_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], cgraph->nodes[i + 4])) {
+                return 4;
+            }
+        }
+    }
+
     if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE }, {})) {
         ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], nullptr);
         return 2;

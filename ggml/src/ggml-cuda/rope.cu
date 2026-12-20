@@ -768,7 +768,7 @@ void ggml_cuda_op_rope_fused(ggml_backend_cuda_context & ctx, ggml_tensor * rope
 
 // fused RMS_NORM + MUL + ROPE (+ VIEW + SET_ROWS)
 // one block per row: block_reduce gives the norm scale, then each thread applies mul and rope to the elements it owns
-template <int block_size, bool has_ff, typename D, bool supports_mrope>
+template <int block_size, bool has_ff, typename D, bool supports_mrope, bool fwht128 = false>
 static __global__ void rms_norm_mul_rope_f32(
         const float * x, D * dst, const int ncols, const int nchannels, const int nsamples,
         const int64_t s01, const int64_t s02, const int64_t s03,
@@ -836,7 +836,7 @@ static __global__ void rms_norm_mul_rope_f32(
                 const float x1 = scale * xc[ix1] * mulc[fastmodulo(ix1, mul_ncols_packed)];
 
                 if (i0 >= n_dims) {
-                    if constexpr (std::is_same_v<D, block_q8_0>) {
+                    if constexpr (std::is_same_v<D, block_q8_0> || fwht128) {
                         s_sum[ix0] = x0;
                         s_sum[ix1] = x1;
                     } else {
@@ -855,12 +855,47 @@ static __global__ void rms_norm_mul_rope_f32(
                 float sin_theta;
                 rope_yarn<true>(theta_base/freq_factor, freq_scale, corr_dims, i0, ext_factor, attn_factor, cos_theta, sin_theta);
 
-                if constexpr (std::is_same_v<D, block_q8_0>) {
+                if constexpr (std::is_same_v<D, block_q8_0> || fwht128) {
                     s_sum[ix0] = x0*cos_theta - x1*sin_theta;
                     s_sum[ix1] = x0*sin_theta + x1*cos_theta;
                 } else {
                     dstc[ix0] = ggml_cuda_cast<D>(x0*cos_theta - x1*sin_theta);
                     dstc[ix1] = ggml_cuda_cast<D>(x0*sin_theta + x1*cos_theta);
+                }
+            }
+
+            if constexpr (fwht128) {
+                __syncthreads();
+                if (tid < 32) {
+                    constexpr float fscale = 0.08838834764831845f; // 1 / sqrt(128)
+                    float reg[4];
+#pragma unroll
+                    for (int i = 0; i < 4; ++i) {
+                        reg[i] = s_sum[i * 32 + tid] * fscale;
+                    }
+#pragma unroll
+                    for (int h = 1; h < 32; h *= 2) {
+#pragma unroll
+                        for (int j = 0; j < 4; ++j) {
+                            const float v  = reg[j];
+                            const float v2 = ggml_cuda_shfl_xor(v, h, 32);
+                            reg[j] = (tid & h) == 0 ? v + v2 : v2 - v;
+                        }
+                    }
+#pragma unroll
+                    for (int j = 0; j < 4; j += 2) {
+                        const float x = reg[j], y = reg[j + 1];
+                        reg[j] = x + y; reg[j + 1] = x - y;
+                    }
+#pragma unroll
+                    for (int k = 0; k < 2; ++k) {
+                        const float x = reg[k], y = reg[k + 2];
+                        reg[k] = x + y; reg[k + 2] = x - y;
+                    }
+#pragma unroll
+                    for (int i = 0; i < 4; ++i) {
+                        dstc[i * 32 + tid] = ggml_cuda_cast<D>(reg[i]);
+                    }
                 }
             }
 
@@ -966,6 +1001,73 @@ static void rms_norm_mul_rope_cuda(
     } else {
         launch_block(std::integral_constant<int, 1024>{}, std::true_type{});
     }
+}
+
+bool ggml_cuda_op_rms_norm_mul_rope_fwht128_fused(ggml_backend_cuda_context & ctx,
+        ggml_tensor * rms_norm, ggml_tensor * mul, ggml_tensor * rope, ggml_tensor * fwht_dst) {
+    if (ggml_cuda_info().devices[ctx.device].warp_size != 32) {
+        return false;
+    }
+    const ggml_tensor * x       = rms_norm->src[0];
+    const ggml_tensor * mul_src = mul->src[0] == rms_norm ? mul->src[1] : mul->src[0];
+    const ggml_tensor * pos     = rope->src[1];
+    const ggml_tensor * ff      = rope->src[2];
+    if (!x || !mul_src || !pos || !fwht_dst) {
+        return false;
+    }
+    if (x->type != GGML_TYPE_F32 || mul_src->type != GGML_TYPE_F32 || rope->type != GGML_TYPE_F32 ||
+            fwht_dst->type != GGML_TYPE_F32 || !ggml_is_contiguous(fwht_dst) || x->ne[0] != 128) {
+        return false;
+    }
+    if (ggml_nelements(rope) != ggml_nelements(fwht_dst) || ff != nullptr) {
+        return false;
+    }
+    const int n_dims    = ((const int32_t *) rope->op_params)[1];
+    const int mode      = ((const int32_t *) rope->op_params)[2];
+    const bool is_neox  = mode & GGML_ROPE_TYPE_NEOX;
+    const bool is_mrope = mode & GGML_ROPE_TYPE_MROPE;
+    const bool is_imrope = mode == GGML_ROPE_TYPE_IMROPE;
+    if (is_mrope || is_imrope || n_dims > 128) {
+        return false;
+    }
+    const int n_ctx_orig = ((const int32_t *) rope->op_params)[4];
+    float freq_base, freq_scale, ext_factor, attn_factor, beta_fast, beta_slow, eps;
+    memcpy(&freq_base,   (const int32_t *) rope->op_params + 5, sizeof(float));
+    memcpy(&freq_scale,  (const int32_t *) rope->op_params + 6, sizeof(float));
+    memcpy(&ext_factor,  (const int32_t *) rope->op_params + 7, sizeof(float));
+    memcpy(&attn_factor, (const int32_t *) rope->op_params + 8, sizeof(float));
+    memcpy(&beta_fast,   (const int32_t *) rope->op_params + 9, sizeof(float));
+    memcpy(&beta_slow,   (const int32_t *) rope->op_params + 10, sizeof(float));
+    memcpy(&eps, rms_norm->op_params, sizeof(float));
+
+    rope_corr_dims corr_dims;
+    ggml_rope_yarn_corr_dims(n_dims, n_ctx_orig, freq_base, beta_fast, beta_slow, ggml_rope_get_truncate(rope), corr_dims.v);
+    const float theta_scale = powf(freq_base, -2.0f / n_dims);
+    const mrope_sections sections{};
+
+    const int ncols     = (int) x->ne[0];
+    const int nrows     = (int) x->ne[1];
+    const int nchannels = (int) x->ne[2];
+    const int nsamples  = (int) x->ne[3];
+    const int64_t s01 = x->nb[1] / sizeof(float), s02 = x->nb[2] / sizeof(float), s03 = x->nb[3] / sizeof(float);
+    const int64_t s1  = ncols, s2 = (int64_t) nrows * ncols, s3 = (int64_t) nchannels * nrows * ncols;
+    const int64_t mul_s01 = mul_src->nb[1] / sizeof(float), mul_s02 = mul_src->nb[2] / sizeof(float), mul_s03 = mul_src->nb[3] / sizeof(float);
+    const uint3 mul_ncols_p = init_fastdiv_values((uint32_t) mul_src->ne[0]);
+    const uint3 mul_nrows_p = init_fastdiv_values((uint32_t) mul_src->ne[1]);
+    const uint3 mul_nch_p   = init_fastdiv_values((uint32_t) mul_src->ne[2]);
+    const uint3 mul_ns_p    = init_fastdiv_values((uint32_t) mul_src->ne[3]);
+
+    const dim3 blocks_num(nrows, MIN(nchannels, UINT16_MAX), MIN(nsamples, UINT16_MAX));
+    const dim3 block_dims(64, 1, 1);
+    const size_t shmem = 128 * sizeof(float);
+    const ggml_cuda_kernel_launch_params lp(blocks_num, block_dims, shmem, ctx.stream());
+    ggml_cuda_kernel_launch(rms_norm_mul_rope_f32<64, false, float, false, true>, lp,
+        (const float *) x->data, (float *) fwht_dst->data, ncols, nchannels, nsamples,
+        s01, s02, s03, s1, s2, s3, eps, (const float *) mul_src->data, mul_s01, mul_s02, mul_s03,
+        mul_ncols_p, mul_nrows_p, mul_nch_p, mul_ns_p,
+        n_dims, (const int32_t *) pos->data, freq_scale, ext_factor, attn_factor, corr_dims, theta_scale,
+        (const float *) nullptr, sections, (const int64_t *) nullptr, 0, is_neox, false, false, 1.0f);
+    return true;
 }
 
 void ggml_cuda_op_rms_norm_mul_rope_fused(ggml_backend_cuda_context & ctx,
