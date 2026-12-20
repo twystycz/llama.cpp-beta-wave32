@@ -4161,6 +4161,56 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         return fused_node_count - 1;
     }
 
+    // Fused Q+K+V (3 consecutive dense MUL_MAT sharing src[1]) for WMMA few-row MMQ
+    if (node->op == GGML_OP_MUL_MAT) {
+        static const bool no_mmq_few_qkv = [] {
+            const char * env = std::getenv("GGML_HIP_NO_MMQ_FEW_QKV");
+            return env != nullptr && std::atoi(env) != 0;
+        }();
+        if (!no_mmq_few_qkv &&
+                ggml_can_fuse_subgraph(cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_MUL_MAT }, { i, i + 1, i + 2 })) {
+            ggml_tensor * m0 = cgraph->nodes[i];
+            ggml_tensor * m1 = cgraph->nodes[i + 1];
+            ggml_tensor * m2 = cgraph->nodes[i + 2];
+            const ggml_tensor * src1 = m0->src[1];
+            if (m1->src[1] == src1 && m2->src[1] == src1 &&
+                    m0->src[0]->type == GGML_TYPE_Q4_K &&
+                    m1->src[0]->type == GGML_TYPE_Q4_K &&
+                    m2->src[0]->type == GGML_TYPE_Q4_K &&
+                    !ggml_get_src_scale(m0, 0) && !ggml_get_src_scale(m1, 0) && !ggml_get_src_scale(m2, 0) &&
+                    !ggml_cuda_op_mul_mat_use_fwht(m0) && !ggml_cuda_op_mul_mat_use_fwht(m1) && !ggml_cuda_op_mul_mat_use_fwht(m2)) {
+                const ggml_tensor * s0s[3] = { m0->src[0], m1->src[0], m2->src[0] };
+                ggml_tensor *       ds[3]  = { m0, m1, m2 };
+                if (ggml_cuda_mul_mat_q_few_try_multi(*cuda_ctx, s0s, src1, ds, 3)) {
+                    return 2;
+                }
+            }
+        }
+        static const bool no_mmvq_qkv = [] {
+            const char * env = std::getenv("GGML_HIP_NO_MMVQ_QKV");
+            return env != nullptr && std::atoi(env) != 0;
+        }();
+        if (!no_mmvq_qkv &&
+                ggml_can_fuse_subgraph(cgraph, i, { GGML_OP_MUL_MAT, GGML_OP_MUL_MAT, GGML_OP_MUL_MAT }, { i, i + 1, i + 2 })) {
+            ggml_tensor * m0 = cgraph->nodes[i];
+            ggml_tensor * m1 = cgraph->nodes[i + 1];
+            ggml_tensor * m2 = cgraph->nodes[i + 2];
+            const ggml_tensor * src1 = m0->src[1];
+            if (m1->src[1] == src1 && m2->src[1] == src1 &&
+                    m0->src[0]->type == GGML_TYPE_Q4_K &&
+                    m1->src[0]->type == GGML_TYPE_Q4_K &&
+                    m2->src[0]->type == GGML_TYPE_Q4_K &&
+                    !ggml_get_src_scale(m0, 0) && !ggml_get_src_scale(m1, 0) && !ggml_get_src_scale(m2, 0) &&
+                    !ggml_cuda_op_mul_mat_use_fwht(m0) && !ggml_cuda_op_mul_mat_use_fwht(m1) && !ggml_cuda_op_mul_mat_use_fwht(m2)) {
+                const ggml_tensor * s0s[3] = { m0->src[0], m1->src[0], m2->src[0] };
+                ggml_tensor *       ds[3]  = { m0, m1, m2 };
+                if (ggml_cuda_mul_mat_vec_q_try_multi(*cuda_ctx, s0s, src1, ds, 3)) {
+                    return 2;
+                }
+            }
+        }
+    }
+
     if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {})) {
         ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], cgraph->nodes[i + 4]);
         return 4;

@@ -92,6 +92,12 @@ llama_model_muse_glimmer::graph::graph(const llm_graph_params & params)
 
             auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
                     n_embd_head, n_head, n_head_kv, il);
+            if (Qcur->op == GGML_OP_RESHAPE && Kcur->op == GGML_OP_RESHAPE && Vcur->op == GGML_OP_RESHAPE &&
+                    Qcur->src[0]->op == GGML_OP_MUL_MAT && Kcur->src[0]->op == GGML_OP_MUL_MAT && Vcur->src[0]->op == GGML_OP_MUL_MAT) {
+                ggml_build_forward_expand(gf, Qcur->src[0]);
+                ggml_build_forward_expand(gf, Kcur->src[0]);
+                ggml_build_forward_expand(gf, Vcur->src[0]);
+            }
 
             // QK-norm. attn_q_norm weight was synthesized at conversion to broadcast
             // qk_scale_factor across head_dim; attn_k_norm is identity (ones).

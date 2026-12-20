@@ -2073,6 +2073,134 @@ void ggml_cuda_mul_mat_vec_q(
     }
 }
 
+struct mmvq_multi3_desc {
+    const void * vx;
+    float *      dst;
+    uint32_t     stride_row_x;
+    uint32_t     stride_col_dst;
+    uint32_t     block_off;
+};
+
+struct mmvq_multi3_args {
+    mmvq_multi3_desc d[3];
+};
+
+template <int ncols_dst>
+__launch_bounds__(2 * ggml_cuda_get_physical_warp_size(), 1)
+static __global__ void mul_mat_vec_q_multi3_q4_k(
+        const mmvq_multi3_args args, const void * __restrict__ vy_ptr,
+        const uint32_t ncols_x, const uint32_t stride_col_y) {
+    constexpr int qk              = ggml_cuda_type_traits<GGML_TYPE_Q4_K>::qk;
+    constexpr int qi              = ggml_cuda_type_traits<GGML_TYPE_Q4_K>::qi;
+    constexpr int vdr             = VDR_Q4_K_Q8_1_MMVQ;
+    constexpr int nwarps          = 2;
+    constexpr int warp_size       = 32;
+    constexpr int blocks_per_iter = vdr * nwarps * warp_size / qi;
+
+    const int bx = blockIdx.x;
+    const int k  = (bx < (int) args.d[1].block_off) ? 0 : ((bx < (int) args.d[2].block_off) ? 1 : 2);
+    const mmvq_multi3_desc d = args.d[k];
+    const uint32_t row0 = bx - d.block_off;
+
+    const int tid = warp_size * threadIdx.y + threadIdx.x;
+    const int blocks_per_row_x = ncols_x / qk;
+    const block_q8_1 * y = (const block_q8_1 *) vy_ptr;
+
+    float tmp[ncols_dst] = {0.0f};
+    const int kbx_offset = (int) (row0 * d.stride_row_x);
+
+    for (int kbx = tid / (qi / vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
+        const int kby = kbx * (qk / QK8_1);
+        const int kqs = vdr * (tid % (qi / vdr));
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            tmp[j] += vec_dot_q4_K_q8_1(d.vx, &y[j * stride_col_y + kby], kbx_offset + kbx, kqs);
+        }
+    }
+
+    __shared__ float tmp_shared[nwarps - 1][ncols_dst][warp_size];
+    if (threadIdx.y > 0) {
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            tmp_shared[threadIdx.y - 1][j][threadIdx.x] = tmp[j];
+        }
+    }
+    __syncthreads();
+    if (threadIdx.y > 0) {
+        return;
+    }
+#pragma unroll
+    for (int j = 0; j < ncols_dst; ++j) {
+        tmp[j] += tmp_shared[0][j][threadIdx.x];
+        tmp[j] = warp_reduce_sum<warp_size, true>(tmp[j]);
+        if (threadIdx.x == 0) {
+            d.dst[j * d.stride_col_dst + row0] = tmp[j];
+        }
+    }
+}
+
+bool ggml_cuda_mul_mat_vec_q_try_multi(ggml_backend_cuda_context & ctx,
+        const ggml_tensor * const * src0s, const ggml_tensor * src1, ggml_tensor * const * dsts, int n_outputs) {
+    if (n_outputs != 3) {
+        return false;
+    }
+    const int cc        = ggml_cuda_info().devices[ctx.device].cc;
+    const int warp_size = ggml_cuda_info().devices[ctx.device].warp_size;
+    if (warp_size != 32 || get_device_table_id(cc) != MMVQ_PARAMETERS_RDNA3_0) {
+        return false;
+    }
+    const int64_t ne10 = src1->ne[0];
+    const int64_t ne11 = src1->ne[1];
+    if ((ne11 != 1 && ne11 != 2) || src1->ne[2] != 1 || src1->ne[3] != 1) {
+        return false;
+    }
+    if ((src1->type != GGML_TYPE_F32 && src1->type != GGML_TYPE_BF16) || ne10 % QK_K != 0) {
+        return false;
+    }
+
+    mmvq_multi3_args args{};
+    uint32_t total_blocks = 0;
+    const size_t ts_src0 = ggml_type_size(GGML_TYPE_Q4_K);
+    for (int k = 0; k < 3; ++k) {
+        const ggml_tensor * s0 = src0s[k];
+        ggml_tensor *       d  = dsts[k];
+        if (!s0 || !d || s0->type != GGML_TYPE_Q4_K || d->type != GGML_TYPE_F32 ||
+                s0->ne[0] != ne10 || s0->ne[2] != 1 || s0->ne[3] != 1 ||
+                d->ne[1] != ne11 || d->ne[2] != 1 || d->ne[3] != 1 ||
+                s0->nb[0] != ts_src0 || d->nb[0] != sizeof(float) ||
+                !ggml_cuda_should_use_mmvq(GGML_TYPE_Q4_K, cc, ne11) ||
+                (ggml_backend_buffer_get_usage(s0->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
+                    ggml_nbytes(s0) != ggml_backend_buffer_get_alloc_size(s0->buffer, s0) && s0->view_src)) {
+            return false;
+        }
+        args.d[k].vx             = s0->data;
+        args.d[k].dst            = (float *) d->data;
+        args.d[k].stride_row_x   = (uint32_t) (s0->nb[1] / ts_src0);
+        args.d[k].stride_col_dst = (uint32_t) (d->nb[1] / sizeof(float));
+        args.d[k].block_off      = total_blocks;
+        total_blocks += (uint32_t) s0->ne[1];
+    }
+
+    cudaStream_t stream = ctx.stream();
+    const size_t ts_src1 = ggml_type_size(src1->type);
+    const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
+    ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool(), ne11 * ne10_padded * sizeof(block_q8_1) / QK8_1);
+    quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(),
+        ne10, src1->nb[1] / ts_src1, src1->nb[2] / ts_src1, src1->nb[3] / ts_src1,
+        ne10_padded, ne11, 1, 1, stream);
+
+    const uint32_t s11 = (uint32_t) (ne10_padded / QK8_1);
+    const dim3 block_nums(total_blocks, 1, 1);
+    const dim3 block_dims(warp_size, 2, 1);
+    const ggml_cuda_kernel_launch_params params(block_nums, block_dims, 0, stream);
+    if (ne11 == 1) {
+        ggml_cuda_kernel_launch(mul_mat_vec_q_multi3_q4_k<1>, params, args, src1_q8_1.get(), (uint32_t) ne10, s11);
+    } else {
+        ggml_cuda_kernel_launch(mul_mat_vec_q_multi3_q4_k<2>, params, args, src1_q8_1.get(), (uint32_t) ne10, s11);
+    }
+    return true;
+}
+
 void ggml_cuda_op_mul_mat_vec_q(
     ggml_backend_cuda_context & ctx,
     const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
