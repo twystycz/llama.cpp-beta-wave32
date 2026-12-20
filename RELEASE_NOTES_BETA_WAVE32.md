@@ -30,7 +30,16 @@ Targeted RDNA 3 (`gfx1100`) Wave32 fusions and scheduling wins for **Muse Glimme
 | **`tg128`** (`-lm auto -r 3`) | **`148.02 ± 0.60 tok/s`** |
 | **`draft-mtp` `n_max=1`** (`-n 750`, 3 reps) | **`195.3 tok/s`** (`194.9 / 195.4 / 195.7`) |
 
-*Verification: `test-backend-ops test -b ROCm0 -o MUL_MAT` passed `q3_K` (`55/55`), `q4_K` (`147/147`), and `q5_K` (`92/92`).*
+### Max Context Limits on Muse Glimmer 1.5 (`q8_0/q8_0` KV, 24 GB RX 7900 XTX)
+
+| Mode | Max Full-Speed `-c` | Key Flags | VRAM / Decode |
+| :--- | ---: | :--- | :--- |
+| **Single model** | **`1,048,576` (1M MAX)** | `-ub 512` | `848 MiB` free · `49.0 tok/s` (`~6.74 MiB/1K` KV) |
+| **Single model** | **`786,432` (768K)** | `-ub 2048` | `576 MiB` free · `49.4 tok/s` |
+| **With DFlash-2** | **`393,216` (384K)** | default (`-ub 2048`) | `901 MiB` free · `71.5 tok/s` |
+| **With DFlash-2** | **`655,360` (640K)** | `LLAMA_SHARE_COMPUTE_BUFFERS=1 -ub 512` | `2,257 MiB` free · `67.9 tok/s` (`512K`: `71.3 tok/s`) |
+
+*Verification (all 13 `test-backend-ops` suites `rc=0` on `ROCm0`): `MUL_MAT` (`q3_K` `55/55`, `q4_K` `147/147`, `q5_K` `92/92`, `bf16` `241/241`), `MUL_MAT_FUSION` (`1955/1955`), `MUL_MAT_ID` (`1518/1518`), `ROPE` (`714/714`), `RMS_NORM` (`121/121`), `SET_ROWS` (`212/212`), `ARGMAX` (`10/10`), `GATED_DELTA_NET` (`94/94`), `DSV4_HC_PRE` (`18/18`), `DSV4_HC_POST` (`23/23`). `test-qwen4-hip-kernels` passes all fused kernel checks (`2.1e-8`–`3.6e-6`) with the known pre-existing multi-slot hipGraph bucket diff (`7.94e-3`).*
 
 ## Key Changes
 

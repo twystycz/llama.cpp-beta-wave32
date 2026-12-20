@@ -41,6 +41,16 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | **DFlash-2 Code + LoRA `:1.1`** (`n_max=7`, `-n 512`) | `51.4 tok/s` (raw `v0.4`) | **`117.4 tok/s`** (`33.70 ms/cycle`) | **`2.29×` vs raw** |
 | **DFlash-2 Prose** (`n_max=7`, `-n 512`) | `51.4 tok/s` (raw `v0.4`) | **`84.2 tok/s`** (`31.93 ms/cycle`) | **`1.64×` vs raw** |
 
+### Max Context Limits (`q8_0/q8_0` KV, 24 GB RX 7900 XTX)
+
+| Model / Mode | Max Full-Speed `-c` | Key Flags | VRAM Note |
+| :--- | ---: | :--- | :--- |
+| **Muse Glimmer 1.5 (single)** | **`1,048,576` (1M MAX)** | `-ub 512` | `848 MiB` free · `49.0 tok/s` (`~6.74 MiB/1K` KV) |
+| **Muse Glimmer 1.5 (single)** | **`786,432` (768K)** | `-ub 2048` | `576 MiB` free · `49.4 tok/s` |
+| **Muse Glimmer 1.5 + DFlash-2** | **`393,216` (384K)** | default (`-ub 2048`) | `901 MiB` free · `71.5 tok/s` (`512K` spills → `33.8`) |
+| **Muse Glimmer 1.5 + DFlash-2** | **`655,360` (640K)** | `LLAMA_SHARE_COMPUTE_BUFFERS=1 -ub 512` | `2,257 MiB` free · `67.9 tok/s` (`512K`: `71.3 tok/s`) |
+| **Qwen4-35B-A3B** *(v0.2 ref)* | **`229,248` (224K)** | `-ot "per_layer_token_embd=CPU" -lm auto` | `111.3 / 99.3 / 81.4 tok/s` (`64K / 128K / 224K`) |
+
 ---
 
 ## Release Progression (`v0.2` → `v0.4`)
@@ -133,6 +143,6 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 - **`-ctkd f16 -ctvd f16` for `draft-mtp`:** `q4_0` draft KV produces NaN probabilities on HIP.
 - **Windows `--lora-scaled`:** Omit the drive letter (`\path\to\adapter.gguf:1.1`) so `C:` does not collide with `:SCALE`.
 - **Opt-in toggles (both off by default):** `LLAMA_SHARE_COMPUTE_BUFFERS=1` (saves VRAM on long-context DFlash-2; off by default for Qwen4 `draft-mtp` compatibility) and `LLAMA_ATTN_ROT_DISABLE=1` (skips Hadamard KV rotation for slightly faster raw decode at potential `q8_0` KV quality cost).
-- **Tests:** `test-backend-ops -b ROCm0 -o MUL_MAT` passed `q3_K` (`55/55`), `q4_K` (`147/147`), and `q5_K` (`92/92`) on `v0.4`.
+- **Tests (all 13 `test-backend-ops` suites OK on `ROCm0`):** `MUL_MAT` (`q3_K` `55/55`, `q4_K` `147/147`, `q5_K` `92/92`, `bf16` `241/241`), `MUL_MAT_FUSION` (`1955/1955`), `MUL_MAT_ID` (`1518/1518`), `ROPE` (`714/714`), `RMS_NORM` (`121/121`), `SET_ROWS` (`212/212`), `ARGMAX` (`10/10`), `GATED_DELTA_NET` (`94/94`), `DSV4_HC_PRE` (`18/18`), `DSV4_HC_POST` (`23/23`). `test-qwen4-hip-kernels` passes all fused kernel checks (`2.1e-8`–`3.6e-6`) with the known pre-existing multi-slot hipGraph bucket diff (`7.94e-3`).
 
 Upstream docs: [docs/build.md](docs/build.md) · [tools/server/README.md](tools/server/README.md) · [LICENSE](LICENSE)

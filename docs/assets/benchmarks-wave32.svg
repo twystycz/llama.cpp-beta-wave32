@@ -135,6 +135,6 @@
 
   <!-- Subtle footnote -->
   <text x="36" y="414" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">
-    *Stock 756aea7 predates Muse Glimmer 1.5; right card compares against the earliest unoptimized build (78ef025). Each bar pair scales to its own row.
+    Muse max q8_0 KV (24 GB): 1M single (-ub 512) · 768K (-ub 2048) · 640K DFlash-2 (SHARE=1, -ub 512) · 384K default. *756aea7 predates Muse Glimmer 1.5.
   </text>
 </svg>
