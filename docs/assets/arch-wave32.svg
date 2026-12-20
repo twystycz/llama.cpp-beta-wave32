@@ -1,44 +1,50 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 164" width="1040" height="164" role="img" aria-label="Wave32 v0.4 Architecture Pipeline Overview">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 198" width="1080" height="198" role="img" aria-label="Wave32 v0.4 Architecture Optimizations">
   <defs>
     <linearGradient id="archBg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#0b0b0e"/>
-      <stop offset="100%" stop-color="#121216"/>
+      <stop offset="100%" stop-color="#121218"/>
     </linearGradient>
   </defs>
 
-  <rect width="1040" height="164" rx="16" fill="url(#archBg)"/>
-  <rect x="0.5" y="0.5" width="1039" height="163" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+  <rect width="1080" height="198" rx="18" fill="url(#archBg)"/>
+  <rect x="0.5" y="0.5" width="1079" height="197" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
 
   <!-- Card 1: Prompt Prefill -->
-  <g transform="translate(24, 20)">
-    <rect width="312" height="124" rx="12" fill="#16161a" stroke="#ffffff" stroke-opacity="0.08"/>
-    <rect x="18" y="20" width="3" height="16" rx="1.5" fill="#ff9f0a"/>
-    <text x="30" y="33" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f5f5f7">Prompt Prefill</text>
-    <text x="294" y="33" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">pp2048</text>
-    <text x="20" y="62" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#d1d1d6">Q4_K J=128 · Q+K+V+gate fusion</text>
-    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#d1d1d6">mmq-few has_gate warp stagger</text>
-    <text x="20" y="106" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#86868b">GDN unroll · Q3_K MMQ GLU · HC_POST</text>
+  <g transform="translate(28, 22)">
+    <rect width="328" height="154" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <rect x="20" y="22" width="4" height="20" rx="2" fill="#ff9f0a"/>
+    <text x="34" y="38" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#f5f5f7">Prompt Prefill</text>
+    <text x="308" y="37" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ff9f0a">pp2048</text>
+    <line x1="20" y1="54" x2="308" y2="54" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <text x="20" y="78" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#e5e5ea">• GDN WMMA unroll fix + Q3_K GLU fusion</text>
+    <text x="20" y="102" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#e5e5ea">• Q4_K / Q5_K J=128 MMQ tiles (256,2,128)</text>
+    <text x="20" y="126" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#a1a1a6">• 1-CTA HC_POST · BF16 WMMA cublas</text>
   </g>
 
-  <!-- Card 2: Token Decode -->
-  <g transform="translate(364, 20)">
-    <rect width="312" height="124" rx="12" fill="#16161a" stroke="#ffffff" stroke-opacity="0.08"/>
-    <rect x="18" y="20" width="3" height="16" rx="1.5" fill="#0a84ff"/>
-    <text x="30" y="33" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f5f5f7">Token Decode</text>
-    <text x="294" y="33" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">tg128</text>
-    <text x="20" y="62" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#d1d1d6">4-out shared-q8_1 Q+K+V+gate</text>
-    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#d1d1d6">Fused FWHT&lt;128&gt; in RMS+ROPE</text>
-    <text x="20" y="106" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#86868b">Q3_K/Q4_K lm_head NT · BF16 vec128</text>
+  <!-- Card 2: Single-Token Decode -->
+  <g transform="translate(376, 22)">
+    <rect width="328" height="154" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <rect x="20" y="22" width="4" height="20" rx="2" fill="#0a84ff"/>
+    <text x="34" y="38" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#f5f5f7">Token Decode</text>
+    <text x="308" y="37" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#0a84ff">tg128</text>
+    <line x1="20" y1="54" x2="308" y2="54" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <text x="20" y="78" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#e5e5ea">• 4-output shared-q8_1 Q+K+V+gate</text>
+    <text x="20" y="102" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#e5e5ea">• Fused FWHT&lt;128&gt; in RMS+ROPE</text>
+    <text x="20" y="126" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#a1a1a6">• Q3_K/Q4_K lm_head NT · BF16 vec128</text>
   </g>
 
-  <!-- Card 3: Speculative Decode -->
-  <g transform="translate(704, 20)">
-    <rect width="312" height="124" rx="12" fill="#16161a" stroke="#ffffff" stroke-opacity="0.08"/>
-    <rect x="18" y="20" width="3" height="16" rx="1.5" fill="#30d158"/>
-    <text x="30" y="33" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#f5f5f7">Speculative Decode</text>
-    <text x="294" y="33" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">MTP / DFlash-2</text>
-    <text x="20" y="62" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#d1d1d6">DFlash-2: -3.1% to -3.9% ms/cycle</text>
-    <text x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#d1d1d6">Q5_K min_ncols=3 · fused SwiGLU</text>
-    <text x="20" y="106" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#86868b">NWARPS=8 · int4 qs · 0 spills</text>
+  <!-- Card 3: Speculative Verify -->
+  <g transform="translate(724, 22)">
+    <rect width="328" height="154" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <rect x="20" y="22" width="4" height="20" rx="2" fill="#30d158"/>
+    <text x="34" y="38" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#f5f5f7">Speculative Verify</text>
+    <text x="308" y="37" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#30d158">MTP / DFlash-2</text>
+    <line x1="20" y1="54" x2="308" y2="54" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <text x="20" y="78" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#e5e5ea">• Balanced mmq-few has_gate warp stagger</text>
+    <text x="20" y="102" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#e5e5ea">• Fused dense Q4_K gate+up+SwiGLU</text>
+    <text x="20" y="126" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#a1a1a6">• Q5_K min_ncols=3 · int4 qs · 0 spills</text>
   </g>
 </svg>

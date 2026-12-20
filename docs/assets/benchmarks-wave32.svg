@@ -1,98 +1,140 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 400" width="1040" height="400" role="img" aria-label="RX 7900 XTX v0.4-beta-wave32 Benchmarks for Qwen4-35B-A3B and Muse Glimmer 1.5">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 432" width="1080" height="432" role="img" aria-label="Stock baseline vs v0.4-beta-wave32 throughput on RX 7900 XTX">
   <defs>
     <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#0b0b0e"/>
-      <stop offset="100%" stop-color="#121216"/>
+      <stop offset="100%" stop-color="#121218"/>
     </linearGradient>
   </defs>
 
-  <rect width="1040" height="400" rx="18" fill="url(#surface)"/>
-  <rect x="0.5" y="0.5" width="1039" height="399" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+  <rect width="1080" height="432" rx="18" fill="url(#surface)"/>
+  <rect x="0.5" y="0.5" width="1079" height="431" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
 
-  <!-- Header & Legend -->
-  <text x="36" y="40" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="16.5" font-weight="600" fill="#f5f5f7">
-    Throughput · RX 7900 XTX (gfx1100) · v0.4-beta-wave32
+  <!-- Header -->
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f5f5f7">
+    Baseline vs v0.4-beta-wave32
   </text>
-  <rect x="742" y="30" width="10" height="10" rx="2" fill="#464652"/>
-  <text x="758" y="39" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#86868b">Baseline</text>
-  <rect x="826" y="30" width="10" height="10" rx="2" fill="#ff9f0a"/>
-  <text x="842" y="39" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#f5f5f7">Qwen4</text>
-  <rect x="900" y="30" width="10" height="10" rx="2" fill="#0a84ff"/>
-  <text x="916" y="39" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#f5f5f7">Muse + DFlash-2</text>
+  <text x="36" y="62" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8e8e93">
+    Single RX 7900 XTX (24 GB, gfx1100) · Windows 11 · ROCm 6.4 HIP · q8_0/q8_0 KV · higher is better
+  </text>
 
-  <!-- Left Card: Qwen4-35B-A3B (Q3_K_M) -->
-  <g transform="translate(36, 62)">
-    <rect width="470" height="308" rx="14" fill="#16161a" stroke="#ffffff" stroke-opacity="0.08"/>
-    <text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#86868b">Qwen4-35B-A3B (Q3_K_M · PLE CPU · q8_0 KV)</text>
-
-    <!-- pp2048 d=0: 4545.5 (249px) vs stock 2356.9 (129px) -->
-    <text x="24" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">pp2048 (d=0, -lm dio)</text>
-    <rect x="24" y="78" width="250" height="7" rx="3.5" fill="#26262c"/>
-    <rect x="24" y="78" width="249" height="7" rx="3.5" fill="#ff9f0a"/>
-    <rect x="24" y="88" width="250" height="6" rx="3" fill="#26262c"/>
-    <rect x="24" y="88" width="129" height="6" rx="3" fill="#464652"/>
-    <text x="446" y="86" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">4,545.5 <tspan font-size="11.5" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="446" y="102" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#86868b">vs 2,356.9 stock · <tspan fill="#ff9f0a" font-weight="600">1.93x</tspan></text>
-
-    <!-- draft-mtp n_max=1: 195.3 (244px) vs v0.3 179.8 (225px) -->
-    <text x="24" y="138" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">draft-mtp (n_max=1, -n 750)</text>
-    <rect x="24" y="148" width="250" height="7" rx="3.5" fill="#26262c"/>
-    <rect x="24" y="148" width="244" height="7" rx="3.5" fill="#ff453a"/>
-    <rect x="24" y="158" width="250" height="6" rx="3" fill="#26262c"/>
-    <rect x="24" y="158" width="225" height="6" rx="3" fill="#464652"/>
-    <text x="446" y="156" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">195.3 <tspan font-size="11.5" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="446" y="172" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#86868b">3-rep mean (194.9–195.7)</text>
-
-    <!-- tg128 d=0: 148.0 (185px) vs stock 113.6 (142px) -->
-    <text x="24" y="208" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">tg128 (raw decode, -lm auto)</text>
-    <rect x="24" y="218" width="250" height="7" rx="3.5" fill="#26262c"/>
-    <rect x="24" y="218" width="185" height="7" rx="3.5" fill="#ff9f0a" fill-opacity="0.82"/>
-    <rect x="24" y="228" width="250" height="6" rx="3" fill="#26262c"/>
-    <rect x="24" y="228" width="142" height="6" rx="3" fill="#464652"/>
-    <text x="446" y="226" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">148.0 <tspan font-size="11.5" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="446" y="242" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#86868b">vs 113.6 stock · <tspan fill="#ff9f0a" font-weight="600">1.30x</tspan></text>
-
-    <!-- Long Context Decode (v0.2 ref): 64K / 128K / 224K -->
-    <text x="24" y="274" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#86868b">v0.2 long-context ref (q8_0/q8_0)</text>
-    <text x="446" y="274" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f5f5f7">111.3 / 99.3 / 81.4 <tspan font-size="11" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="24" y="292" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">64K / 128K / 224K · pp2048: 3,535.9 (64K) · 3,148.9 (128K)</text>
+  <!-- Legend -->
+  <g transform="translate(706, 38)">
+    <rect x="0" y="-10" width="12" height="12" rx="3" fill="#484852"/>
+    <text x="18" y="0" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#a1a1a6">Baseline</text>
+    <rect x="88" y="-10" width="12" height="12" rx="3" fill="#ff9f0a"/>
+    <text x="106" y="0" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#f5f5f7">Qwen4 v0.4</text>
+    <rect x="196" y="-10" width="12" height="12" rx="3" fill="#0a84ff"/>
+    <text x="214" y="0" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#f5f5f7">Muse v0.4</text>
+    <rect x="294" y="-10" width="12" height="12" rx="3" fill="#30d158"/>
+    <text x="312" y="0" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#f5f5f7">Spec</text>
   </g>
 
-  <!-- Right Card: Muse Glimmer 1.5 (30B UD-Q4_K_XL) -->
-  <g transform="translate(534, 62)">
-    <rect width="470" height="308" rx="14" fill="#16161a" stroke="#ffffff" stroke-opacity="0.08"/>
-    <text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" font-weight="500" fill="#86868b">Muse Glimmer 1.5 (30B UD-Q4_K_XL · DFlash-2)</text>
+  <!-- Left Card: Qwen4-35B-A3B vs Stock 756aea7 -->
+  <g transform="translate(36, 84)">
+    <rect width="492" height="312" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">Qwen4-35B-A3B (Q3_K_M)</text>
+    <text x="468" y="32" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#8e8e93">vs Stock llama.cpp (756aea7)</text>
+    <line x1="24" y1="46" x2="468" y2="46" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <!-- tg128: 51.36 (248px) vs v0.3.1 49.37 (238px) -->
-    <text x="24" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">tg128 (raw decode, -lm dio)</text>
-    <rect x="24" y="78" width="250" height="7" rx="3.5" fill="#26262c"/>
-    <rect x="24" y="78" width="248" height="7" rx="3.5" fill="#0a84ff"/>
-    <rect x="24" y="88" width="250" height="6" rx="3" fill="#26262c"/>
-    <rect x="24" y="88" width="238" height="6" rx="3" fill="#464652"/>
-    <text x="446" y="86" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">51.36 <tspan font-size="11.5" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="446" y="102" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#86868b">vs 49.37 v0.3.1 · <tspan fill="#0a84ff" font-weight="600">+4.0%</tspan></text>
+    <!-- Row 1: pp2048 d=0 (4545.5 vs 2356.9, bar max 270px) -->
+    <g transform="translate(24, 66)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">pp2048 · d=0</text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">4,545.5 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#ff9f0a">1.93×</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#ff9f0a"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="140" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Stock: 2,356.9 tok/s</text>
+    </g>
 
-    <!-- pp16: 553.6 (248px) vs v0.3.1 508.2 (228px) -->
-    <text x="24" y="138" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">pp16 / pp8 (mmq-few WMMA)</text>
-    <rect x="24" y="148" width="250" height="7" rx="3.5" fill="#26262c"/>
-    <rect x="24" y="148" width="248" height="7" rx="3.5" fill="#0a84ff" fill-opacity="0.82"/>
-    <rect x="24" y="158" width="250" height="6" rx="3" fill="#26262c"/>
-    <rect x="24" y="158" width="228" height="6" rx="3" fill="#464652"/>
-    <text x="446" y="156" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">553.6 / 330.5 <tspan font-size="11.5" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="446" y="172" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#86868b">vs 508.2 / 315.8 · <tspan fill="#0a84ff" font-weight="600">+8.9% / +4.7%</tspan></text>
+    <!-- Row 2: pp2048 @ 128K (3148.9 vs 647.6, v0.2 ref) -->
+    <g transform="translate(24, 128)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">pp2048 · 128K depth <tspan font-size="11" font-weight="400" fill="#8e8e93">(v0.2 ref)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">3,148.9 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#ff9f0a">4.86×</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#ff9f0a" fill-opacity="0.82"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="56" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Stock: 647.6 tok/s · 64K: 3,535.9 (3.42×)</text>
+    </g>
 
-    <!-- DFlash-2 Code +LoRA :1.1: 117.4 (240px) vs raw 51.4 (105px) -->
-    <text x="24" y="208" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">DFlash-2 Code (+LoRA :1.1)</text>
-    <rect x="24" y="218" width="250" height="7" rx="3.5" fill="#26262c"/>
-    <rect x="24" y="218" width="240" height="7" rx="3.5" fill="#30d158"/>
-    <rect x="24" y="228" width="250" height="6" rx="3" fill="#26262c"/>
-    <rect x="24" y="228" width="105" height="6" rx="3" fill="#464652"/>
-    <text x="446" y="226" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">117.4 <tspan font-size="11.5" font-weight="400" fill="#86868b">tok/s</tspan></text>
-    <text x="446" y="242" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#86868b">33.70 ms/cyc · <tspan fill="#30d158" font-weight="600">-3.1% vs v0.3.1</tspan></text>
+    <!-- Row 3: draft-mtp n_max=1 (195.3 vs 142.5 stock) -->
+    <g transform="translate(24, 190)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">draft-mtp · n_max=1 <tspan font-size="11" font-weight="400" fill="#8e8e93">(-n 750)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">195.3 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#30d158">1.37×</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#30d158"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="197" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Stock: 142.5 tok/s* (-n 300, -lm auto)</text>
+    </g>
 
-    <!-- Prose & pp2048 footer -->
-    <text x="24" y="274" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13" fill="#86868b">DFlash-2 Prose (n_max=7)</text>
-    <text x="446" y="274" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#f5f5f7">84.2 tok/s <tspan font-size="11" font-weight="400" fill="#86868b">(31.93 ms/cyc, -3.9%)</tspan></text>
-    <text x="24" y="292" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">pp2048: ~1,134 tok/s (flat) · VRAM ~19.1 GiB (64K) / ~19.9 GiB (256K)</text>
+    <!-- Row 4: tg128 raw (148.0 vs 113.6 stock) -->
+    <g transform="translate(24, 252)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">tg128 · raw decode <tspan font-size="11" font-weight="400" fill="#8e8e93">(-lm auto)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">148.0 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#ff9f0a">1.30×</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#ff9f0a" fill-opacity="0.72"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="207" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Stock: 113.6 tok/s · PLE on CPU</text>
+    </g>
   </g>
+
+  <!-- Right Card: Muse Glimmer 1.5 vs Pre-v0.3 Base (78ef025) -->
+  <g transform="translate(552, 84)">
+    <rect width="492" height="312" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">Muse Glimmer 1.5 (30B Q4_K_XL)</text>
+    <text x="468" y="32" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#8e8e93">vs Pre-v0.3 Base (78ef025)</text>
+    <line x1="24" y1="46" x2="468" y2="46" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <!-- Row 1: tg128 (51.36 vs 42.72) -->
+    <g transform="translate(24, 66)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">tg128 · raw decode <tspan font-size="11" font-weight="400" fill="#8e8e93">(-lm dio)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">51.4 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#0a84ff">+20.2%</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#0a84ff"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="225" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Base (78ef025): 42.7 tok/s</text>
+    </g>
+
+    <!-- Row 2: pp8 verify batch (330.5 vs 297.7) -->
+    <g transform="translate(24, 128)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">pp8 · verify batch <tspan font-size="11" font-weight="400" fill="#8e8e93">(M=8)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">330.5 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#0a84ff">+11.0%</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#0a84ff" fill-opacity="0.82"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="243" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Base: 297.7 · reps 1–4 warm: ~343.8</text>
+    </g>
+
+    <!-- Row 3: pp2048 dense (1133.5 vs 1113.9) -->
+    <g transform="translate(24, 190)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">pp2048 · dense <tspan font-size="11" font-weight="400" fill="#8e8e93">(Q4_K)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">1,133.5 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#0a84ff">+1.8%</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#0a84ff" fill-opacity="0.72"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="265" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">Base: 1,113.9 · v0.3.1 peak: 1,142.6</text>
+    </g>
+
+    <!-- Row 4: DFlash-2 Code +LoRA vs Raw v0.4 (117.4 vs 51.4) -->
+    <g transform="translate(24, 252)">
+      <text x="0" y="12" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#f5f5f7">DFlash-2 · Code + LoRA <tspan font-size="11" font-weight="400" fill="#8e8e93">(n_max=7)</tspan></text>
+      <text x="444" y="12" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">117.4 <tspan font-size="11.5" font-weight="400" fill="#8e8e93">tok/s</tspan>  <tspan font-size="12.5" font-weight="600" fill="#30d158">2.29×</tspan></text>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#26262e"/>
+      <rect x="0" y="22" width="270" height="8" rx="4" fill="#30d158"/>
+      <rect x="0" y="34" width="270" height="7" rx="3.5" fill="#26262e"/>
+      <rect x="0" y="34" width="118" height="7" rx="3.5" fill="#484852"/>
+      <text x="444" y="42" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11.5" fill="#8e8e93">vs 51.4 raw · Prose: 84.2 tok/s (1.64×)</text>
+    </g>
+  </g>
+
+  <!-- Subtle footnote -->
+  <text x="36" y="414" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">
+    *Stock 756aea7 predates Muse Glimmer 1.5; right card compares against the earliest unoptimized build (78ef025). Each bar pair scales to its own row.
+  </text>
 </svg>
