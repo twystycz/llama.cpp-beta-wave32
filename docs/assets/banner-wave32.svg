@@ -24,9 +24,8 @@
     llama.cpp <tspan font-weight="400" fill="#a1a1a6">beta-wave32</tspan>
   </text>
 
-  <rect x="828" y="42" width="316" height="36" rx="18" fill="#1c1c22" stroke="#ffffff" stroke-opacity="0.12"/>
-  <text x="986" y="65" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#d1d1d6">
-    v0.4  ·  RDNA 3 (gfx1100)  ·  RX 7900 XTX
+  <text x="1144" y="66" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="500" fill="#8e8e93">
+    v0.4 · RDNA 3 (gfx1100) · RX 7900 XTX
   </text>
 
   <!-- Subtitle -->
