@@ -1296,7 +1296,7 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, in
                     return ne11 <= MMVF_MAX_BATCH_SIZE;
                 }
                 if (bf16_mma_hardware_available(cc)) {
-                    return ne11 <= 3;
+                    return ne11 <= (GGML_CUDA_CC_IS_RDNA3(cc) ? MMVF_MAX_BATCH_SIZE : 3);
                 }
                 return ne11 <= MMVF_MAX_BATCH_SIZE;
             }
