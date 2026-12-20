@@ -2,7 +2,7 @@
 
 ![llama.cpp beta-wave32](docs/assets/banner-wave32.svg)
 
-[![Beta Release](https://img.shields.io/badge/release-v0.3.1--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.3.1-beta-wave32)
+[![Beta Release](https://img.shields.io/badge/release-v0.4--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.4-beta-wave32)
 [![Target GPU](https://img.shields.io/badge/AMD_RDNA_3-gfx1100_Wave32-f97316?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![ROCm](https://img.shields.io/badge/ROCm-6.4_HIP-0f172a?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
@@ -25,14 +25,16 @@
 
 ---
 
-## What's New in `v0.3.1-beta-wave32` (`5a0f4d1`)
+## What's New in `v0.4-beta-wave32` (`93e71ce`)
 
-- **Qwen4 `draft-mtp n_max=1`:** `179.8` → **`196.1 tok/s`** 3-run mean (`+9.1%`, peak `197.5 tok/s`; `Q5_K min_ncols=3` in `mmq-few.cu`, back-to-back A/B vs `b2e4b41`). On very repetitive/structured code where acceptance stays high past token 1, `n_max=2` can tie or pull slightly ahead.
-- **Muse Glimmer 1.5 `pp2048`:** `1,095.30` → **`1,142.63 ± 15.16 tok/s`** (`+4.3%`; `Q4_K`/`Q5_K max_J=128` for `ncols >= 1024`, `256, 2, 128, 128` tile).
-- **Also included from `v0.3` (`b2e4b41`):**
-  - Muse Glimmer 1.5 + DFlash-2 support (`Q4_K` `mmvq nwarps=2, rpb=1` **`+9.5%` `tg128`**, `mmq-few NWARPS=8` + `nv`-trimmed LDS + `int4 qs` **`+5.6%` `pp8`**, **`+13.0%` `pp16`**, sequential fused dense `Q4_K` `gate+up+SwiGLU` with `0` spills, `BF16 vec128_rdna3` **`+35.8%` `BF16 n=8`**).
-  - Current session throughput on Muse Glimmer 1.5 (`q8_0/q8_0`, RX 7900 XTX): **`49.4 tok/s`** raw `tg128`, **`103.3 tok/s`** quiet DFlash-2 Code `+LoRA :1.1` (fits `-c 262144` with `~4.5 GiB` VRAM headroom).
-  - `LLAMA_SHARE_COMPUTE_BUFFERS=1` is **opt-in** (default off) to keep `draft-mtp` assert-free.
+Same-session back-to-back A/B on RX 7900 XTX (`gfx1100`, `q8_0/q8_0`, `-lm dio --prio 2 --poll 100`) vs `v0.3.1-beta-wave32` (`5e88d8b`):
+
+- **Muse Glimmer 1.5 `tg128`:** `49.37 ± 0.08` → **`51.36 ± 0.03 tok/s`** (**`+4.0%`**).
+- **Muse Glimmer 1.5 `pp8` / `pp16`:** `pp8` `315.78` → **`330.47 tok/s`** (**`+4.7%`**, reps 1–4 ~`343.8`) · `pp16` `508.17` → **`553.57 tok/s`** (**`+8.9%`**, reps 1–4 ~`564.5`) · `pp2048` flat at **`~1,134 tok/s`** (`1,133.50 ± 6.30` on `9a801f4`).
+- **Muse Glimmer 1.5 DFlash-2 (`n_max=7`, `-n 512`):** Code `+LoRA :1.1` **`34.78 → 33.70 ms/cycle` (`-3.1%`)** (`119.8 → 117.4` quiet `tok/s` due to `4.15 → 3.93 tok/cycle` greedy drift) · Prose **`33.22 → 31.93 ms/cycle` (`-3.9%`)** (`76.9 → 84.2` quiet `tok/s`, `2.54 → 2.69 tok/cycle`).
+- **Key `v0.4` fusions:** 4-output shared-`q8_1` `Q+K+V+gate` (`mmvq.cu`, `mmq-few.cu`, `muse-glimmer.cpp`), balanced `mmq-few` `has_gate` warp stagger, fused `FWHT<128>` in `RMS_NORM+MUL+ROPE` (`rope.cu`, `fusion.cu`), and `NT=1` for large `Q3_K`/`Q4_K` `lm_head` (`gridDim.x >= 32768`).
+- **Qwen4-35B-A3B (`Q3_K_M`, `93e71ce`):** `pp2048` **`4,545.45 ± 58.32 tok/s`**, `tg128` **`148.02 ± 0.60 tok/s`**, `draft-mtp n_max=1` (`-n 750`, 3 reps) **`195.3 tok/s` mean** (`194.9 / 195.4 / 195.7`).
+- **Also included from `v0.3` / `v0.3.1`:** `Q5_K min_ncols=3` (`+9.1%` `draft-mtp n_max=1`), `Q4_K`/`Q5_K` `J=128` MMQ (`+4.3%` Muse `pp2048`), sequential fused dense `Q4_K` `gate+up+SwiGLU` in `mmq-few`, and `BF16 vec128_rdna3` (`+35.8%` `BF16 n=8`).
 
 ---
 
@@ -72,7 +74,7 @@
 ## Quick Start (RX 7900 XTX · Windows HIP)
 
 ### Option A: Prebuilt Windows Binaries
-Download `llama-beta-wave32-v0.3.1-win-gfx1100.zip` (`29.26 MiB`) from the [v0.3.1-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.3.1-beta-wave32) (SHA-256: `5F4B76C8B99D51D533B8DAD94E5543CCFD076584691F0436C1AD8E17FE6E42FD`).
+Download `llama-beta-wave32-v0.4-win-gfx1100.zip` (`29.27 MiB`) from the [v0.4-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.4-beta-wave32) (SHA-256: `2FE141314F20223C5DB657B3EF6B064E31F8AEF77ABC9E2DCD2D20914B87798B`).
 - Requires **AMD HIP SDK 6.4** runtime (`amdhip64_6.dll`, `hipblas.dll`) on `PATH`.
 - `ggml-cpu.dll` targets `-march=native` (AVX2); `ggml-hip.dll` targets `gfx1100` only.
 
@@ -102,14 +104,17 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 - **Always use `--prio 2 --poll 100`** on Windows for decode and benchmarks to prevent scheduler/DPM drops into the `110–128 tok/s` range.
 - **Use `-lm dio` (or `-lm auto --no-mmap`)** and **omit `-lzm on`** when ingesting large prompts at `>=32K` depth (`-lzm on` + mmap throttles `64K`/`128K` `pp2048` down to `~2,200 tok/s`).
 - **Keep `-ctkd f16 -ctvd f16`** for `draft-mtp` (`q4_0` draft KV produces NaN draft probabilities on HIP).
-- **Windows `--lora-scaled`:** Omit the drive letter prefix (e.g., `\path\to\adapter.gguf:1.1` instead of `C:\path\to\adapter.gguf:1.1`) so `C:` does not collide with `:SCALE`.
-- **Compute buffer sharing:** `LLAMA_SHARE_COMPUTE_BUFFERS=1` is opt-in (default off).
+- **Windows `--lora-scaled`:** Omit the drive letter prefix so `C:` does not collide with `:SCALE`:
+  ```powershell
+  .\llama-cli.exe -m <Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf> -md <dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf> --lora-scaled \path\to\adapter.gguf:1.1 --spec-type draft-dflash2 --spec-draft-n-max 7 -ngl 99 -ngld 99 -fa on -ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0 -b 2048 -ub 2048 -t 16 -lm dio --prio 2 --poll 100 -c 8192 --ctx-checkpoints 0 --jinja
+  ```
+- **Opt-in env toggles (both off by default):** `LLAMA_SHARE_COMPUTE_BUFFERS=1` (saves VRAM on long-context DFlash-2; off by default to keep Qwen4 `draft-mtp` assert-free) and `LLAMA_ATTN_ROT_DISABLE=1` (skips Hadamard KV rotation for slightly faster raw decode at potential `q8_0` KV quality cost).
 
 ---
 
 ## Caveats & Roadmap
 
-- **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details, `v0.3.1` back-to-back A/B notes, and `GGML_HIP_NO_*` runtime kill switches.
+- **Living Beta:** Actively iterated fork; see [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md) for full details, `v0.4` back-to-back A/B notes, and runtime toggles.
 - **Test Status:** `test-backend-ops -b ROCm0` passes on `MUL_MAT_FUSION`, `MUL_MAT`, `MUL_MAT_ID` (`1518/1518`), `GATED_DELTA_NET`, `DSV4_HC_PRE`, `DSV4_HC_POST`, `CONCAT`, `ROPE`, `RMS_NORM`, `ARGMAX`, and `SET_ROWS`, with `0` `hsk=256` failures in `FLASH_ATTN_EXT`; `test-qwen4-hip-kernels` passes all Qwen4 fused kernel checks (`1e-7`–`3.6e-6`) with an inherited `7.85e-3` tolerance diff on the multi-slot `Q4_K` `nt=16` hipGraph bucket test.
 - **Next Targets:** Skip uncropped `248K` `lm_head` on `n_outputs == 0` prefill ubatches in `qwen4exp.cpp` (prevents `4,065 MiB` VRAM spike on multi-ubatch `--backend-sampling --spec-type draft-mtp` prompts `>2K`), `ctx_dft` `Q6_K` `output.weight` / MTP host-sync reduction (`210+ tok/s` MTP), pushing `d=0` `pp2048` toward `4,800–5,000 tok/s`, and cutting `128K` QSA/indexer overhead (`FLASH_ATTN_EXT` `122.6 ms`, `LIGHTNING_INDEXER` `72.1 ms`, `TOP_K` + `TOP_K_MASK` `27.0 ms`).
 
