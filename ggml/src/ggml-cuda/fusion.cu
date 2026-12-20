@@ -4060,6 +4060,35 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
                 fused_node_count  = 3;
                 break;
             }
+
+            static const bool no_mmq_few_fuse = [] {
+                const char * env = std::getenv("GGML_HIP_NO_MMQ_FEW_FUSE");
+                return env != nullptr && std::atoi(env) != 0;
+            }();
+            const auto bad_pad_few = [](const ggml_tensor * t) {
+                return ggml_backend_buffer_get_usage(t->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
+                    ggml_nbytes(t) != ggml_backend_buffer_get_alloc_size(t->buffer, t) && t->view_src;
+            };
+            if (!no_mmq_few_fuse && !ggml_hip_no_moe_fuse() && op == GGML_OP_MUL_MAT &&
+                    ggml_cuda_should_fuse_mul_mat(up, gate, glu) &&
+                    src0->type == GGML_TYPE_Q4_K && gate->src[0]->type == GGML_TYPE_Q4_K &&
+                    ggml_are_same_stride(gate->src[0], src0) &&
+                    ggml_get_glu_op(glu) == GGML_GLU_OP_SWIGLU &&
+                    (src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16) && glu->type == GGML_TYPE_F32 &&
+                    !ggml_get_src_scale(up, 0) && !ggml_get_src_scale(gate, 0) &&
+                    !bad_pad_few(src0) && !bad_pad_few(gate->src[0]) &&
+                    ggml_cuda_should_use_mmq_few(src0, src1, nullptr, up, ggml_cuda_info().devices[cuda_ctx->device].cc) &&
+                    ggml_cuda_should_use_mmq_few(gate->src[0], src1, nullptr, gate, ggml_cuda_info().devices[cuda_ctx->device].cc)) {
+                ggml_cuda_mm_fusion_args_host fusion_data{};
+                fusion_data.gate       = gate->src[0];
+                fusion_data.glu_op     = ggml_get_glu_op(glu);
+                fusion_data.glu_limit  = ggml_get_op_params_f32(glu, 3);
+
+                ggml_cuda_mul_mat_q_few(*cuda_ctx, src0, src1, nullptr, glu, &fusion_data);
+                fused_mul_mat_vec = true;
+                fused_node_count  = 3;
+                break;
+            }
         }
     }
 
@@ -4291,7 +4320,11 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
             ggml_tensor * gate = glu->src[0];
             ggml_tensor * up   = glu->src[1];
             const bool ok = (gate == cgraph->nodes[i] && up == cgraph->nodes[i + 1]) || (gate == cgraph->nodes[i + 1] && up == cgraph->nodes[i]);
-            if (ok && ggml_cuda_mul_mat_q_fusion_matches(up, gate, glu, cuda_ctx->device)) {
+            if (ok && (ggml_cuda_mul_mat_q_fusion_matches(up, gate, glu, cuda_ctx->device) ||
+                    (up->op == GGML_OP_MUL_MAT && gate->op == GGML_OP_MUL_MAT &&
+                     up->src[0]->type == GGML_TYPE_Q4_K && gate->src[0]->type == GGML_TYPE_Q4_K &&
+                     ggml_get_glu_op(glu) == GGML_GLU_OP_SWIGLU &&
+                     ggml_cuda_should_fuse_mul_mat(up, gate, glu)))) {
                 add_alloc_deps(i, i + 2);
                 i += 2;
                 continue;
