@@ -850,7 +850,7 @@ llama_context * llama_context::sched_shared_parent() const {
 
     {
         const char * env = getenv("LLAMA_SHARE_COMPUTE_BUFFERS");
-        if (env && atoi(env) == 0) {
+        if (!env || atoi(env) == 0) {
             return nullptr;
         }
     }
