@@ -19,7 +19,7 @@ using namespace ggml_cuda_mma;
 
 static constexpr int MMQ_FEW_MAX_NCG = 3;  // max. number of column groups
 static constexpr int MMQ_FEW_NROWS   = 16; // src0 rows of one MMA tile
-static constexpr int MMQ_FEW_NWARPS  = 4;
+static constexpr int MMQ_FEW_NWARPS  = 8;
 
 template <ggml_type type>
 static constexpr __host__ __device__ int mmq_few_unit_size_of() {
@@ -1092,13 +1092,12 @@ static __device__ __forceinline__ void mmq_few_wmma_vec_dot_q45_K(const char * x
     float sum_d[8] = {0.0f};
     float sum_m[8] = {0.0f};
     const int i0 = (4 - MMQ_FEW_WMMA_NE)*(threadIdx.x / 16);
-#pragma unroll
+#pragma unroll (half ? 4 : 1)
     for (int j = 0; j < 4; ++j) {
-        int qs[8];
-#pragma unroll
-        for (int i = 0; i < 8; ++i) {
-            qs[i] = get_int_b4(bx->qs + 32*j, i);
-        }
+        const int4 * qs4 = (const int4 *) (bx->qs + 32*j);
+        const int4 q0 = qs4[0];
+        const int4 q1 = qs4[1];
+        const int qs[8] = { q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w };
 #pragma unroll
         for (int s = 2*j; s < 2*j + 2; ++s) {
             int b[8];
@@ -1338,11 +1337,12 @@ static __global__ void mul_mat_q_few_wmma(
         }
 
         // reduce the sums over the warps
+        constexpr int nv = mmq_few_wmma_nv<half>();
         float * buf_sum = buf_sum_mmq_few_wmma;
         if (threadIdx.y > 0) {
 #pragma unroll
-            for (int v = 0; v < 8; ++v) {
-                buf_sum[((threadIdx.y - 1)*8 + v)*warp_size + threadIdx.x] = sum[v];
+            for (int v = 0; v < nv; ++v) {
+                buf_sum[((threadIdx.y - 1)*nv + v)*warp_size + threadIdx.x] = sum[v];
             }
         }
         __syncthreads();
@@ -1352,8 +1352,8 @@ static __global__ void mul_mat_q_few_wmma(
 #pragma unroll
         for (int w = 0; w < nwarps - 1; ++w) {
 #pragma unroll
-            for (int v = 0; v < 8; ++v) {
-                sum[v] += buf_sum[(w*8 + v)*warp_size + threadIdx.x];
+            for (int v = 0; v < nv; ++v) {
+                sum[v] += buf_sum[(w*nv + v)*warp_size + threadIdx.x];
             }
         }
     }
