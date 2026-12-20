@@ -738,16 +738,16 @@ void launch_mul_mat_vec_f_cuda(
         fusion.x_scale != nullptr || fusion.gate_scale != nullptr ||
         fusion.has_out_scale || fusion.out_silu_dst != nullptr;
 
-    if constexpr (std::is_same_v<T, nv_bfloat16> && !is_multi_token_id && ncols_dst <= 4) {
+    if constexpr (std::is_same_v<T, nv_bfloat16> && !is_multi_token_id && ncols_dst <= 8) {
         if (!ids && !mmvf_has_fusion && warp_size == 32 && GGML_CUDA_CC_IS_RDNA(cc) &&
-                ncols <= 2048 && nrows >= 64 && ncols % 8 == 0 &&
+                ncols <= 14336 && nrows >= 64 && ncols % 8 == 0 &&
                 stride_row % 8 == 0 && stride_col_y % 8 == 0 &&
                 stride_channel_x % 8 == 0 && stride_channel_y % 8 == 0 &&
                 stride_sample_x % 8 == 0 && stride_sample_y % 8 == 0 &&
                 ((uintptr_t) x % 16 == 0) && ((uintptr_t) y % 16 == 0) &&
                 nchannels_y == nchannels_dst) {
             if (ncols <= 1024) {
-                constexpr int rpw = 2;
+                constexpr int rpw = ncols_dst <= 4 ? 2 : 1;
                 constexpr int nw  = 4;
                 constexpr int rpb = rpw * nw;
                 const dim3 block_nums((nrows + rpb - 1) / rpb, nchannels_dst, nsamples_or_ntokens);
@@ -760,9 +760,23 @@ void launch_mul_mat_vec_f_cuda(
                     channel_ratio_fd, (int)(stride_channel_x / 8), (int)(stride_channel_y / 8), (int) stride_channel_dst,
                     sample_ratio_fd, (int)(stride_sample_x / 8), (int)(stride_sample_y / 8), (int) stride_sample_dst);
                 return;
-            } else {
+            } else if (ncols_dst <= 4 && ncols <= 2048) {
                 constexpr int rpw = 1;
                 constexpr int nw  = 1;
+                constexpr int rpb = rpw * nw;
+                const dim3 block_nums((nrows + rpb - 1) / rpb, nchannels_dst, nsamples_or_ntokens);
+                const dim3 block_dims(warp_size * nw, 1, 1);
+                const ggml_cuda_kernel_launch_params launch_params = { block_nums, block_dims, 0, stream };
+                ggml_cuda_kernel_launch(
+                    mul_mat_vec_bf16_vec128_rdna3<rpw, nw, ncols_dst, T_y>, launch_params,
+                    x, y, dst, (int)(ncols / 8), (int) nrows,
+                    (int)(stride_row / 8), (int)(stride_col_y / 8), (int) stride_col_dst,
+                    channel_ratio_fd, (int)(stride_channel_x / 8), (int)(stride_channel_y / 8), (int) stride_channel_dst,
+                    sample_ratio_fd, (int)(stride_sample_x / 8), (int)(stride_sample_y / 8), (int) stride_sample_dst);
+                return;
+            } else if (ncols_dst >= 6) {
+                constexpr int rpw = 1;
+                constexpr int nw  = 4;
                 constexpr int rpb = rpw * nw;
                 const dim3 block_nums((nrows + rpb - 1) / rpb, nchannels_dst, nsamples_or_ntokens);
                 const dim3 block_dims(warp_size * nw, 1, 1);
