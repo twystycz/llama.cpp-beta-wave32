@@ -1552,7 +1552,7 @@ static int2 mmq_few_wmma_ncols_range(const ggml_type type, const int cc) {
         switch (type) {
             case GGML_TYPE_Q3_K:   return make_int2(3, 16);
             case GGML_TYPE_Q4_K:   return make_int2(3, 16);
-            case GGML_TYPE_Q5_K:   return make_int2(2, 16);
+            case GGML_TYPE_Q5_K:   return make_int2(3, 16);
             case GGML_TYPE_Q6_K:   return make_int2(5, 16);
             case GGML_TYPE_IQ4_NL: return make_int2(5, 16);
             default:               return make_int2(0,  0);
