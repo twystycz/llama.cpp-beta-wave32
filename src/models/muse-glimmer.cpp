@@ -92,11 +92,18 @@ llama_model_muse_glimmer::graph::graph(const llm_graph_params & params)
 
             auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
                     n_embd_head, n_head, n_head_kv, il);
+
+            // gate = wqkv_gate @ attn_inp (depends only on pre-attn hidden state; compute alongside Q/K/V for 4-way fusion)
+            ggml_tensor * gate = build_lora_mm(model.layers[il].wqkv_gate, attn_inp);
+            cb(gate, "attn_gate_proj", il);
+
             if (Qcur->op == GGML_OP_RESHAPE && Kcur->op == GGML_OP_RESHAPE && Vcur->op == GGML_OP_RESHAPE &&
-                    Qcur->src[0]->op == GGML_OP_MUL_MAT && Kcur->src[0]->op == GGML_OP_MUL_MAT && Vcur->src[0]->op == GGML_OP_MUL_MAT) {
+                    Qcur->src[0]->op == GGML_OP_MUL_MAT && Kcur->src[0]->op == GGML_OP_MUL_MAT &&
+                    Vcur->src[0]->op == GGML_OP_MUL_MAT && gate->op == GGML_OP_MUL_MAT) {
                 ggml_build_forward_expand(gf, Qcur->src[0]);
                 ggml_build_forward_expand(gf, Kcur->src[0]);
                 ggml_build_forward_expand(gf, Vcur->src[0]);
+                ggml_build_forward_expand(gf, gate);
             }
 
             // QK-norm. attn_q_norm weight was synthesized at conversion to broadcast
@@ -122,11 +129,8 @@ llama_model_muse_glimmer::graph::graph(const llm_graph_params & params)
                 cur      = ggml_get_rows(ctx0, cur,      inp_out_ids);
                 attn_inp = ggml_get_rows(ctx0, attn_inp, inp_out_ids);
                 inpSA    = ggml_get_rows(ctx0, inpSA,    inp_out_ids);
+                gate     = ggml_get_rows(ctx0, gate,     inp_out_ids);
             }
-
-            // gate = wqkv_gate @ attn_inp (from pre-attn hidden state)
-            ggml_tensor * gate = build_lora_mm(model.layers[il].wqkv_gate, attn_inp);
-            cb(gate, "attn_gate_proj", il);
 
             gate = ggml_sigmoid(ctx0, gate);
             cb(gate, "attn_gate_sig", il);

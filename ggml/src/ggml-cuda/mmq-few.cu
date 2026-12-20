@@ -1560,10 +1560,10 @@ struct mmq_few_multi_desc {
 };
 
 struct mmq_few_multi_args_3 {
-    mmq_few_multi_desc d[3];
+    mmq_few_multi_desc d[4];
 };
 
-template <ggml_type type, bool half>
+template <ggml_type type, bool half, int N>
 __launch_bounds__(MMQ_FEW_NWARPS*WARP_SIZE, 1)
 static __global__ void mul_mat_q_few_wmma_multi3(
         const mmq_few_multi_args_3 args, const int4 * y_ptr,
@@ -1575,7 +1575,12 @@ static __global__ void mul_mat_q_few_wmma_multi3(
     static_assert(mmq_few_wmma_supported(type), "unsupported type");
 
     const int bx = blockIdx.x;
-    const int k  = (bx < args.d[1].block_off) ? 0 : ((bx < args.d[2].block_off) ? 1 : 2);
+    int k = 0;
+    if (bx >= args.d[1].block_off) k = 1;
+    if (bx >= args.d[2].block_off) k = 2;
+    if constexpr (N == 4) {
+        if (bx >= args.d[3].block_off) k = 3;
+    }
     const mmq_few_multi_desc d = args.d[k];
 
     const int row0        = (bx - d.block_off) * MMQ_FEW_NROWS;
@@ -1632,14 +1637,22 @@ static __global__ void mul_mat_q_few_wmma_multi3(
 
 template <ggml_type type>
 static void launch_mul_mat_q_few_wmma_multi3(const mmq_few_multi_args_3 & args, const int total_blocks,
-        const ggml_tensor * src1, const int4 * src1_q, const int nunits, cudaStream_t stream) {
+        const ggml_tensor * src1, const int4 * src1_q, const int nunits, const int n_outputs, cudaStream_t stream) {
     const dim3 block_nums(total_blocks, src1->ne[2], src1->ne[3]);
     const dim3 block_dims(WARP_SIZE, MMQ_FEW_NWARPS, 1);
     const ggml_cuda_kernel_launch_params params(block_nums, block_dims, MMQ_FEW_WMMA_NBYTES_SHARED, stream);
-    if (src1->ne[1] <= MMQ_FEW_WMMA_NCOLS/2) {
-        ggml_cuda_kernel_launch(mul_mat_q_few_wmma_multi3<type, true>,  params, args, src1_q, nunits, (int) src1->ne[1]);
+    if (n_outputs == 4) {
+        if (src1->ne[1] <= MMQ_FEW_WMMA_NCOLS/2) {
+            ggml_cuda_kernel_launch(mul_mat_q_few_wmma_multi3<type, true, 4>,  params, args, src1_q, nunits, (int) src1->ne[1]);
+        } else {
+            ggml_cuda_kernel_launch(mul_mat_q_few_wmma_multi3<type, false, 4>, params, args, src1_q, nunits, (int) src1->ne[1]);
+        }
     } else {
-        ggml_cuda_kernel_launch(mul_mat_q_few_wmma_multi3<type, false>, params, args, src1_q, nunits, (int) src1->ne[1]);
+        if (src1->ne[1] <= MMQ_FEW_WMMA_NCOLS/2) {
+            ggml_cuda_kernel_launch(mul_mat_q_few_wmma_multi3<type, true, 3>,  params, args, src1_q, nunits, (int) src1->ne[1]);
+        } else {
+            ggml_cuda_kernel_launch(mul_mat_q_few_wmma_multi3<type, false, 3>, params, args, src1_q, nunits, (int) src1->ne[1]);
+        }
     }
 }
 
@@ -1647,7 +1660,7 @@ static bool mmq_few_use_wmma(const int cc);
 
 bool ggml_cuda_mul_mat_q_few_try_multi(ggml_backend_cuda_context & ctx,
         const ggml_tensor * const * src0s, const ggml_tensor * src1, ggml_tensor * const * dsts, int n_outputs) {
-    if (n_outputs != 3) {
+    if (n_outputs != 3 && n_outputs != 4) {
         return false;
     }
     const int cc = ggml_cuda_info().devices[ctx.device].cc;
@@ -1671,7 +1684,7 @@ bool ggml_cuda_mul_mat_q_few_try_multi(ggml_backend_cuda_context & ctx,
 
     mmq_few_multi_args_3 args{};
     int total_blocks = 0;
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < n_outputs; ++k) {
         const ggml_tensor * s0 = src0s[k];
         ggml_tensor *       d  = dsts[k];
         if (!s0 || !d || s0->type != type || d->type != GGML_TYPE_F32 ||
@@ -1707,7 +1720,7 @@ bool ggml_cuda_mul_mat_q_few_try_multi(ggml_backend_cuda_context & ctx,
         ne10, src1->nb[1]/src1->nb[0], src1->nb[2]/src1->nb[0], src1->nb[3]/src1->nb[0],
         ne11, ne12, ne13, stream);
 
-    launch_mul_mat_q_few_wmma_multi3<GGML_TYPE_Q4_K>(args, total_blocks, src1, src1_q.get(), nunits, stream);
+    launch_mul_mat_q_few_wmma_multi3<GGML_TYPE_Q4_K>(args, total_blocks, src1, src1_q.get(), nunits, n_outputs, stream);
     return true;
 }
 
