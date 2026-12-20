@@ -141,7 +141,7 @@ ggml_prec ggml_cuda_mmq_get_prec_src1(const ggml_type type, const ggml_prec prec
 static int ggml_cuda_mmq_get_J_best(
         const ggml_type type, const int64_t ncols, const bool fallback, const int cc, const size_t smpbo, const ggml_prec prec_src1,
         int * nthreads_best = nullptr) {
-    const int max_J = (GGML_CUDA_CC_IS_RDNA3(cc) && (type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K)) ? 64 : 128;
+    const int max_J = (GGML_CUDA_CC_IS_RDNA3(cc) && (type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K) && ncols < 512) ? 64 : 128;
     int J_best        = 0;
     int ntiles_J_best = INT_MAX;
 
