@@ -39,8 +39,9 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | **Verify Batch `pp8` (`M=8`)** | `297.68 ± 4.81 tok/s` | **`341.96 ± 16.80 tok/s`** | **`+14.9%`** |
 | **Verify Batch `pp16` (`M=16`)** | — | **`575.55 ± 5.63 tok/s`** | — |
 | **Prefill `pp512 / pp2048` (dense `Q4_K`)** | `1,113.85 ± 3.59 tok/s` | **`1,131.7 / 1,129.2 tok/s`** | **`+1.4%`** |
-| **DFlash-2 Code + LoRA `:1.1`** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`107.7 tok/s`** (`1K` ctx: `117.4` on `v0.4`) | **`+110.0%` vs raw** |
+| **DFlash-2 Code + LoRA `:1.1`** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`107.7 tok/s`** (`32.86 ms/cycle`, `-2.5%` vs `v0.4`) | **`+110.0%` vs raw** |
 | **DFlash-2 Prose** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`92.3 tok/s`** | **`+79.9%` vs raw** |
+| **DFlash-2 Peak Burst** (`640K`, `1.9K` `-n 64`) | `51.3 tok/s` (raw) | **`193.2 tok/s`** (`-n 512`: `95.0–106.7`) | **`+276.6%` vs raw** |
 
 ---
 
@@ -50,9 +51,9 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 ### Real-World Desktop-VRAM Context Limits (`q8_0/q8_0` KV, 24 GB RX 7900 XTX)
 
-*Validated with a real `1,887`-token prefill and live Windows 11 WDDM Dedicated/Shared VRAM sampling (`~1.2–1.3 GiB` desktop baseline, zero spill).*
+*Validated with a real `1,887`-token prefill (`-n 64` burst) and live Windows 11 WDDM Dedicated/Shared VRAM sampling (`~1.2–1.3 GiB` desktop baseline, zero spill). On `-n 512` sustained output, the same `1.9K` prompt averages `95.0 tok/s` (`+LoRA`) / `106.7 tok/s` (`-LoRA`).*
 
-| Mode | Context `-c` | `ROCm0` Compute (`v0.4 → v0.5`) | Real `1.9K` Prefill | Gen Speed | Status |
+| Mode | Context `-c` | `ROCm0` Compute (`v0.4 → v0.5`) | Real `1.9K` Prefill | Gen (`-n 64` burst) | Status |
 | :--- | ---: | ---: | ---: | ---: | :--- |
 | **Muse + DFlash-2 + LoRA** | **`384K`** (`-ub 512`) | `~1,496 → 465.4 MiB` | **`986.5 tok/s`** | **`191.2 tok/s`** | Zero spill (`4,702 MiB` free) |
 | **Muse + DFlash-2 + LoRA** | **`512K`** (`-ub 512`) | `~1,678 → 465.4 MiB` | **`989.1 tok/s`** | **`191.9 tok/s`** | Zero spill (`3,818 MiB` free) |

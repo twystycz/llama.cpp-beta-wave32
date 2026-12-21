@@ -18,9 +18,9 @@ Long-context memory audit and FlashAttention compute-buffer overhaul for **Muse 
 
 ### Muse Glimmer 1.5 Real-World Desktop-VRAM Matrix (`1,887`-token prefill, `-ub 512`)
 
-*Sampled live on Windows 11 with `~1.2–1.3 GiB` desktop VRAM baseline (`peakShr` flat = zero WDDM spill).*
+*Sampled live on Windows 11 with `~1.2–1.3 GiB` desktop VRAM baseline (`peakShr` flat = zero WDDM spill). Gen speed is the `-n 64` burst; on `-n 512` sustained output, the same `1.9K` prompt runs at `95.0 tok/s` (`+LoRA`) / `106.7 tok/s` (`-LoRA`).*
 
-| Mode | Context `-c` | `ROCm0` Free | Real `1.9K` Prefill | Gen Speed | `peakDed / peakShr` |
+| Mode | Context `-c` | `ROCm0` Free | Real `1.9K` Prefill | Gen (`-n 64` burst) | `peakDed / peakShr` |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | **DFlash-2 + LoRA `:1.1`** | **`384K`** | `4,702 MiB` | **`986.5 tok/s`** | **`191.2 tok/s`** | `21,980 / 1,291 MiB` |
 | **DFlash-2 + LoRA `:1.1`** | **`512K`** | `3,818 MiB` | **`989.1 tok/s`** | **`191.9 tok/s`** | `22,865 / 1,291 MiB` |
@@ -38,7 +38,7 @@ Long-context memory audit and FlashAttention compute-buffer overhaul for **Muse 
 | **`pp16` (`M=16`)** | `553.57 ± 30.74 tok/s` | **`575.55 ± 5.63 tok/s`** | `+4.0%` |
 | **`pp512` / `pp2048`** | `— / 1,133.50 ± 6.30` | **`1,131.73 / 1,129.23 tok/s`** | flat |
 | **`tg128`** | `51.36 ± 0.03 tok/s` | **`51.29 ± 0.30 tok/s`** | flat |
-| **DFlash-2 Code + LoRA `:1.1`** (`512K`) | `117.4 tok/s` (`1K` ctx) | **`107.7 tok/s`** (`1,011` draft / `366` acc) | quiet (`verb`: `107.3 tok/s`) |
+| **DFlash-2 Code + LoRA `:1.1`** (`512K`) | `117.4 tok/s` (`33.70 ms/cy`) | **`107.7 tok/s`** (`32.86 ms/cy`, `3.55 tok/cy`) | **`-2.5%` cycle time** |
 | **DFlash-2 Prose** (`512K`) | `84.2 tok/s` (`1K` ctx) | **`92.3 tok/s`** (`1,229` draft / `334` acc) | quiet (`verb`: `91.9 tok/s`, `+9.6%`) |
 
 ### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `b0dc427`)
