@@ -40,8 +40,8 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | **Verify Batch `pp8` (`M=8`)** | `297.68 ± 4.81 tok/s` | **`341.96 ± 16.80 tok/s`** | **`+14.9%`** |
 | **Verify Batch `pp16` (`M=16`)** | — | **`575.55 ± 5.63 tok/s`** | — |
 | **Prefill `pp512 / pp2048` (dense `Q4_K`)** | `1,113.85 ± 3.59 tok/s` | **`1,131.7 / 1,129.2 tok/s`** | **`+1.4%`** |
-| **DFlash-2 Code + LoRA `:1.1`** (`512K`, `n_max=7`) | `52.4 tok/s` (raw) | **`107.7 tok/s`** (`32.86 ms/cycle`, `-2.5%` vs `v0.4`) | **`+105.5%` vs raw** |
-| **DFlash-2 Prose** (`512K`, `n_max=7`) | `52.4 tok/s` (raw) | **`92.3 tok/s`** | **`+76.1%` vs raw** |
+| **DFlash-2 Code + LoRA `:1.1`** (`8K / 512K`, `n_max=7`) | `52.4 tok/s` (raw) | **`139.1 / 139.0 tok/s`** (`32.42 ms/cycle`, `-3.8%` vs `v0.4`) | **`+165.5%` vs raw** |
+| **DFlash-2 Prose** (`8K / 512K`, `n_max=7`) | `52.4 tok/s` (raw) | **`90.9 / 91.6 tok/s`** (`30.61 ms/cycle`, `-4.1%` vs `v0.4`) | **`+74.8%` vs raw** |
 | **DFlash-2 Peak Burst** (`640K`, `1.9K` `-n 64`) | `52.4 tok/s` (raw) | **`193.2 tok/s`** (`-n 512`: `95.0–106.7`) | **`+268.7%` vs raw** |
 
 ---

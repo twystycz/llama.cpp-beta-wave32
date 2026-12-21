@@ -80,6 +80,6 @@
   </g>
 
   <text x="36" y="304" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">
-    v0.5 DFlash-2 cycle time: 32.86 ms (-2.5% vs v0.4 33.70 ms) · pp16: 575.6 tok/s · peak burst: 193.2 tok/s (640K, -n 64).
+    v0.5 DFlash-2 Code: 139.1 tok/s · 32.42 ms (-3.8% vs v0.4) · Prose: 91.6 tok/s · 30.61 ms (-4.1% vs v0.4) · peak: 193.2.
   </text>
 </svg>

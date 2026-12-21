@@ -38,8 +38,8 @@ Long-context memory audit and FlashAttention compute-buffer overhaul for **Muse 
 | **`pp16` (`M=16`)** | `553.57 ± 30.74 tok/s` | **`575.55 ± 5.63 tok/s`** | `+4.0%` |
 | **`pp512` / `pp2048`** | `— / 1,133.50 ± 6.30` | **`1,131.73 / 1,129.23 tok/s`** | flat |
 | **`tg128`** | `51.36 ± 0.03 tok/s` | **`52.40 ± 0.07 tok/s`** | **`+2.0%`** (first run `51.87 ± 0.38`) |
-| **DFlash-2 Code + LoRA `:1.1`** (`512K`) | `117.4 tok/s` (`33.70 ms/cy`) | **`107.7 tok/s`** (`32.86 ms/cy`, `3.55 tok/cy`) | **`-2.5%` cycle time** |
-| **DFlash-2 Prose** (`512K`) | `84.2 tok/s` (`1K` ctx) | **`92.3 tok/s`** (`1,229` draft / `334` acc) | quiet (`verb`: `91.9 tok/s`, `+9.6%`) |
+| **DFlash-2 Code + LoRA `:1.1`** (`8K / 512K`) | `117.4 tok/s` (`33.70 ms/cy`) | **`139.1 / 139.0 tok/s`** (`32.42 ms/cy`, `4.48 tok/cy`) | **`+18.5%` / `-3.8%` ms** |
+| **DFlash-2 Prose** (`8K / 512K`) | `84.2 tok/s` (`31.93 ms/cy`) | **`90.9 / 91.6 tok/s`** (`30.61 ms/cy`, `2.81 tok/cy`) | **`+8.8%` / `-4.1%` ms** |
 
 ### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `b0dc427`)
 
