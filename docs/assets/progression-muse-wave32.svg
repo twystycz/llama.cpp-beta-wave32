@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 306" width="1080" height="306" role="img" aria-label="Muse Glimmer 1.5 speed progression across beta-wave32 releases">
+  <defs>
+    <linearGradient id="mpBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b0b0e"/>
+      <stop offset="100%" stop-color="#121218"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1080" height="306" rx="18" fill="url(#mpBg)"/>
+  <rect x="0.5" y="0.5" width="1079" height="305" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+
+  <!-- Header -->
+  <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f5f5f7">
+    Muse Glimmer 1.5 Progression · Base → v0.5
+  </text>
+  <text x="36" y="62" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8e8e93">
+    30B UD-Q4_K_XL · q8_0/q8_0 KV · RX 7900 XTX · tok/s and % gain vs pre-v0.3 base (78ef025)
+  </text>
+
+  <!-- Left Card: tg128 Raw Decode -->
+  <g transform="translate(36, 84)">
+    <rect width="492" height="196" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">Raw Decode · tg128 (-lm dio)</text>
+    <text x="468" y="32" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0a84ff">higher = better</text>
+    <line x1="24" y1="46" x2="468" y2="46" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <!-- max 51.4 -> 244px -->
+    <g transform="translate(24, 68)" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5">
+      <text x="0" y="10" fill="#8e8e93">Base</text>
+      <rect x="64" y="1" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="1" width="203" height="9" rx="4.5" fill="#484852"/>
+      <text x="444" y="10" text-anchor="end" fill="#a1a1a6">42.7 tok/s (base)</text>
+
+      <text x="0" y="38" fill="#8e8e93">v0.3</text>
+      <rect x="64" y="29" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="29" width="235" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.52"/>
+      <text x="444" y="38" text-anchor="end" fill="#d1d1d6">49.4 tok/s (+15.6%)</text>
+
+      <text x="0" y="66" fill="#8e8e93">v0.4</text>
+      <rect x="64" y="57" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="57" width="244" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.74"/>
+      <text x="444" y="66" text-anchor="end" fill="#d1d1d6">51.4 tok/s (+20.2%)</text>
+
+      <text x="0" y="94" font-weight="600" fill="#f5f5f7">v0.5</text>
+      <rect x="64" y="85" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="85" width="244" height="9" rx="4.5" fill="#0a84ff"/>
+      <text x="444" y="94" text-anchor="end" font-weight="600" fill="#f5f5f7">51.3 tok/s (+20.1%)</text>
+    </g>
+  </g>
+
+  <!-- Right Card: pp8 Verify Batch (M=8) -->
+  <g transform="translate(552, 84)">
+    <rect width="492" height="196" rx="14" fill="#16161b" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="24" y="32" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#f5f5f7">Verify Batch · pp8 (M=8, -lm dio)</text>
+    <text x="468" y="32" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0a84ff">higher = better</text>
+    <line x1="24" y1="46" x2="468" y2="46" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <!-- max 342.0 -> 244px -->
+    <g transform="translate(24, 68)" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5">
+      <text x="0" y="10" fill="#8e8e93">Base</text>
+      <rect x="64" y="1" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="1" width="212" height="9" rx="4.5" fill="#484852"/>
+      <text x="444" y="10" text-anchor="end" fill="#a1a1a6">297.7 tok/s (base)</text>
+
+      <text x="0" y="38" fill="#8e8e93">v0.3.1</text>
+      <rect x="64" y="29" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="29" width="225" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.52"/>
+      <text x="444" y="38" text-anchor="end" fill="#d1d1d6">315.8 tok/s (+6.1%)</text>
+
+      <text x="0" y="66" fill="#8e8e93">v0.4</text>
+      <rect x="64" y="57" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="57" width="236" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.74"/>
+      <text x="444" y="66" text-anchor="end" fill="#d1d1d6">330.5 tok/s (+11.0%)</text>
+
+      <text x="0" y="94" font-weight="600" fill="#f5f5f7">v0.5</text>
+      <rect x="64" y="85" width="244" height="9" rx="4.5" fill="#26262e"/>
+      <rect x="64" y="85" width="244" height="9" rx="4.5" fill="#0a84ff"/>
+      <text x="444" y="94" text-anchor="end" font-weight="600" fill="#f5f5f7">342.0 tok/s (+14.9%)</text>
+    </g>
+  </g>
+</svg>

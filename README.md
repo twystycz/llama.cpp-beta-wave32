@@ -21,11 +21,11 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 | Workload | Stock `llama.cpp` (`756aea7`) | `v0.5-beta-wave32` (`b0dc427`) | Speedup |
 | :--- | ---: | ---: | ---: |
-| **Prefill `pp2048` (`d=0`, `-lm dio -ub 2048`)** | `2,356.9 tok/s` | **`4,583.9 ± 56.2 tok/s`** | **`1.94×`** |
-| **Prefill `pp2048` (`64K`, `-lm dio -ub 2048`)** | `1,034.7 tok/s` | **`3,580.3 ± 43.8 tok/s`** | **`3.46×`** |
-| **Raw Decode `tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`153.0 ± 0.8 tok/s`** | **`1.35×`** |
+| **Prefill `pp2048` (`d=0`, `-lm dio -ub 2048`)** | `2,356.9 tok/s` | **`4,583.9 ± 56.2 tok/s`** | **`+94.5%`** |
+| **Prefill `pp2048` (`64K`, `-lm dio -ub 2048`)** | `1,034.7 tok/s` | **`3,580.3 ± 43.8 tok/s`** | **`+246.0%`** |
+| **Raw Decode `tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`153.0 ± 0.8 tok/s`** | **`+34.7%`** |
 | **Long-Context Decode (`64K / 128K`)** | — | **`116.7 / 109.3 tok/s`** | — |
-| **Speculative `draft-mtp` (`n_max=1`, `-n 750`)** | `142.5 tok/s`* (`-n 300`) | **`194.2 tok/s`** | **`1.36×`** |
+| **Speculative `draft-mtp` (`n_max=1`, `-n 750`)** | `142.5 tok/s`* (`-n 300`) | **`194.2 tok/s`** | **`+36.3%`** |
 
 *\*Earlier `v0.2` runs hit `198.5–204.7 tok/s` at `n_max=2` on a shorter, higher-acceptance prompt; standardized `-n 750` runs land around `~193–196 tok/s` with `n_max=1` (`-b 2048 -ub 2048 -tb 16`).*
 
@@ -39,8 +39,14 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | **Verify Batch `pp8` (`M=8`)** | `297.68 ± 4.81 tok/s` | **`341.96 ± 16.80 tok/s`** | **`+14.9%`** |
 | **Verify Batch `pp16` (`M=16`)** | — | **`575.55 ± 5.63 tok/s`** | — |
 | **Prefill `pp512 / pp2048` (dense `Q4_K`)** | `1,113.85 ± 3.59 tok/s` | **`1,131.7 / 1,129.2 tok/s`** | **`+1.4%`** |
-| **DFlash-2 Code + LoRA `:1.1`** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`107.7 tok/s`** (`1.0K` ctx: `117.4` on `v0.4`) | **`2.10×` vs raw** |
-| **DFlash-2 Prose** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`92.3 tok/s`** | **`1.80×` vs raw** |
+| **DFlash-2 Code + LoRA `:1.1`** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`107.7 tok/s`** (`1K` ctx: `117.4` on `v0.4`) | **`+110.0%` vs raw** |
+| **DFlash-2 Prose** (`512K`, `n_max=7`) | `51.3 tok/s` (raw) | **`92.3 tok/s`** | **`+79.9%` vs raw** |
+
+---
+
+## Long-Context Memory (`v0.4` → `v0.5`)
+
+![Muse Glimmer 1.5 Compute VRAM Reduction in v0.5-beta-wave32](docs/assets/memory-wave32.svg)
 
 ### Real-World Desktop-VRAM Context Limits (`q8_0/q8_0` KV, 24 GB RX 7900 XTX)
 
@@ -57,9 +63,11 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 ---
 
-## Release Progression (`v0.2` → `v0.5`)
+## Release Progression
 
-![Release Progression from Stock to v0.5-beta-wave32](docs/assets/progression-wave32.svg)
+![Qwen4-35B-A3B Speed Progression Stock to v0.5](docs/assets/progression-qwen4-wave32.svg)
+
+![Muse Glimmer 1.5 Speed Progression Base to v0.5](docs/assets/progression-muse-wave32.svg)
 
 | Release | Code Commit | Headline Wins |
 | :--- | :--- | :--- |
@@ -67,7 +75,7 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | **`v0.4`** | `93e71ce` | Muse `tg128` **`+4.0%`**, `pp8` **`+4.7%`**, `pp16` **`+8.9%`**, DFlash-2 **`-3.1%` / `-3.9%` `ms/cycle`** (4-out `Q+K+V+gate`, `FWHT<128>` fusion, warp stagger, large `lm_head` NT). |
 | **`v0.3.1`** | `5e88d8b` | Qwen4 `draft-mtp n_max=1` **`+9.1%`** (`179.8 → 196.1 tok/s`) & Muse `pp2048` **`+4.3%`** (`1,095 → 1,143 tok/s`) via `Q5_K min_ncols=3` and `J=128` MMQ. |
 | **`v0.3`** | `b3ecb5e` | Muse Glimmer 1.5 + DFlash-2 support, `Q4_K` `mmvq`/`mmq-few` tuning, fused dense `SwiGLU` (`0` spills), `BF16 vec128_rdna3` (`+35.8%`). |
-| **`v0.2`** | `3ad5fed` | Qwen4 `pp2048` **`1.93×`**, `128K` `pp2048` **`4.86×`**, `tg128` **`1.31×`** (GDN WMMA unroll fix, `Q3_K` MMQ GLU fusion, 1-CTA `HC_POST`, `float4` MoE reduce). |
+| **`v0.2`** | `3ad5fed` | Qwen4 `pp2048` **`+93.1%`**, `128K` `pp2048` **`+386.2%`**, `tg128` **`+30.6%`** (GDN WMMA unroll fix, `Q3_K` MMQ GLU fusion, 1-CTA `HC_POST`, `float4` MoE reduce). |
 
 Full per-commit details, `tok/cycle` metrics, and WDDM VRAM logs are in [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md).
 
