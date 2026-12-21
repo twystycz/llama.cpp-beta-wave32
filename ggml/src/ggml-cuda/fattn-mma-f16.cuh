@@ -1966,6 +1966,44 @@ static __global__ void flash_attn_ext_f16(
         KV_max = KV_max_ptr + int64_t(iter_j)*ne33*ne11;
     }
 
+    // Chunked f16 K/V dequant mode (s32 < 0): each block processes one full tile and emits unnormalized (O, m, l) to dst_meta.
+    if (s32 < 0) {
+        const int ntiles_all = iter_j * iter_z_gqa * ne12 * ne03;
+        const int tile_idx   = blockIdx.x;
+        if (tile_idx >= ntiles_all) {
+            return;
+        }
+        const int sequence =  tile_idx / (iter_j*iter_z_gqa*ne12);
+        const int z_KV     = (tile_idx - iter_j*iter_z_gqa*ne12 * sequence) / (iter_j*iter_z_gqa);
+        const int zt_gqa   = (tile_idx - iter_j*iter_z_gqa*ne12 * sequence - iter_j*iter_z_gqa * z_KV) / iter_j;
+        const int jt       = (tile_idx - iter_j*iter_z_gqa*ne12 * sequence - iter_j*iter_z_gqa * z_KV - iter_j * zt_gqa);
+
+        const int zt_Q        = z_KV*gqa_ratio + zt_gqa*ncols2;
+        const float2 * Q_f2   = Q + s03*sequence + s02*zt_Q;
+        const T_K    * K_h2   = K + s13*sequence + s12*z_KV;
+        const half   * mask_h = mask;
+        float2       * dstk   = ((float2 *) dst) + (sequence*ne01.z*ne02 + zt_Q) * (DV/2);
+        const T_V    * V_h2   = V_is_K_view ? (const T_V *) K_h2 : V + s23*sequence + s22*z_KV;
+        const float  * sinks_f = sinks ? sinks + zt_Q : nullptr;
+        const float    slope  = ncols2 == 1 ? get_alibi_slope(max_bias, zt_Q, n_head_log2, m0, m1) : 1.0f;
+        const int      kb_lim = KV_max ? (KV_max[sequence*iter_j + jt] / nbatch_fa) : iter_k;
+        if (kb_lim <= 0) {
+            if (threadIdx.y == 0) {
+                float2 * dstk_fixup_meta = dst_meta + (gridDim.x + tile_idx)*ncols;
+                for (int jc = threadIdx.x; jc < ncols; jc += warp_size) {
+                    dstk_fixup_meta[jc] = make_float2(-FLT_MAX, 0.0f);
+                }
+            }
+            return;
+        }
+        constexpr bool is_fixup = true;
+        constexpr bool needs_fixup = false;
+        flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup, T_K, T_V>
+            (Q_f2, K_h2, V_h2, mask_h, nullptr, sinks_f, dstk, dst_meta, scale, slope, logit_softcap,
+             ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31, jt, zt_gqa, 0, kb_lim, iter_k);
+        return;
+    }
+
     // kbc == k block continuous, current index in continuous ijk space.
     int       kbc      = int64_t(blockIdx.x + 0)*(iter_k*iter_j*iter_z_gqa*ne12*ne03) / gridDim.x;
     const int kbc_stop = int64_t(blockIdx.x + 1)*(iter_k*iter_j*iter_z_gqa*ne12*ne03) / gridDim.x;
