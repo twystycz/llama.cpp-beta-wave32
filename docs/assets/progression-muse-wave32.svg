@@ -24,27 +24,27 @@
     <text x="468" y="32" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0a84ff">higher = better</text>
     <line x1="24" y1="46" x2="468" y2="46" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <!-- max 51.4 -> 196px -->
+    <!-- max 52.4 -> 196px -->
     <g transform="translate(24, 68)" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
       <text x="0" y="10" fill="#8e8e93">Base</text>
       <rect x="64" y="1" width="196" height="9" rx="4.5" fill="#26262e"/>
-      <rect x="64" y="1" width="163" height="9" rx="4.5" fill="#484852"/>
+      <rect x="64" y="1" width="160" height="9" rx="4.5" fill="#484852"/>
       <text x="444" y="10" text-anchor="end" fill="#a1a1a6">42.7 tok/s (base)</text>
 
       <text x="0" y="38" fill="#8e8e93">v0.3</text>
       <rect x="64" y="29" width="196" height="9" rx="4.5" fill="#26262e"/>
-      <rect x="64" y="29" width="188" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.52"/>
+      <rect x="64" y="29" width="185" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.52"/>
       <text x="444" y="38" text-anchor="end" fill="#d1d1d6">49.4 tok/s (+15.6%)</text>
 
       <text x="0" y="66" fill="#8e8e93">v0.4</text>
       <rect x="64" y="57" width="196" height="9" rx="4.5" fill="#26262e"/>
-      <rect x="64" y="57" width="196" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.74"/>
+      <rect x="64" y="57" width="192" height="9" rx="4.5" fill="#0a84ff" fill-opacity="0.74"/>
       <text x="444" y="66" text-anchor="end" fill="#d1d1d6">51.4 tok/s (+20.2%)</text>
 
       <text x="0" y="94" font-weight="600" fill="#f5f5f7">v0.5</text>
       <rect x="64" y="85" width="196" height="9" rx="4.5" fill="#26262e"/>
       <rect x="64" y="85" width="196" height="9" rx="4.5" fill="#0a84ff"/>
-      <text x="444" y="94" text-anchor="end" font-weight="600" fill="#f5f5f7">51.3 tok/s (+20.1%)</text>
+      <text x="444" y="94" text-anchor="end" font-weight="600" fill="#f5f5f7">52.4 tok/s (+22.7%)</text>
     </g>
   </g>
 

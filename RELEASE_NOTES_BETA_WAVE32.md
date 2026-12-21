@@ -37,7 +37,7 @@ Long-context memory audit and FlashAttention compute-buffer overhaul for **Muse 
 | **`pp8` (`M=8`)** | `330.47 ± 20.76 tok/s` | **`341.96 ± 16.80 tok/s`** | `+3.5%` |
 | **`pp16` (`M=16`)** | `553.57 ± 30.74 tok/s` | **`575.55 ± 5.63 tok/s`** | `+4.0%` |
 | **`pp512` / `pp2048`** | `— / 1,133.50 ± 6.30` | **`1,131.73 / 1,129.23 tok/s`** | flat |
-| **`tg128`** | `51.36 ± 0.03 tok/s` | **`51.29 ± 0.30 tok/s`** | flat |
+| **`tg128`** | `51.36 ± 0.03 tok/s` | **`52.40 ± 0.07 tok/s`** | **`+2.0%`** (first run `51.87 ± 0.38`) |
 | **DFlash-2 Code + LoRA `:1.1`** (`512K`) | `117.4 tok/s` (`33.70 ms/cy`) | **`107.7 tok/s`** (`32.86 ms/cy`, `3.55 tok/cy`) | **`-2.5%` cycle time** |
 | **DFlash-2 Prose** (`512K`) | `84.2 tok/s` (`1K` ctx) | **`92.3 tok/s`** (`1,229` draft / `334` acc) | quiet (`verb`: `91.9 tok/s`, `+9.6%`) |
 
