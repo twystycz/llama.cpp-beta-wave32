@@ -850,7 +850,13 @@ llama_context * llama_context::sched_shared_parent() const {
 
     {
         const char * env = getenv("LLAMA_SHARE_COMPUTE_BUFFERS");
-        if (!env || atoi(env) == 0) {
+        if (env != nullptr) {
+            if (atoi(env) == 0) {
+                return nullptr;
+            }
+        } else if (model.arch != LLM_ARCH_DFLASH) {
+            // Auto-enable compute buffer sharing for DFlash/DFlash-2 drafts (saves ~0.6-1.1 GiB VRAM);
+            // keep opt-in for other draft types (e.g. Qwen4 draft-mtp hits a scheduler assert).
             return nullptr;
         }
     }
