@@ -55,6 +55,15 @@ static bool can_reuse_kq_mask(
         const llama_kv_cache_context * mctx,
         const llama_ubatch & ubatch,
         const llama_cparams & cparams) {
+    if (kq_mask->type == GGML_TYPE_I32 && kq_mask->ne[0] == 1) {
+        return mctx->can_use_implicit_causal(ubatch, cparams) &&
+               kq_mask->ne[1] == ubatch.n_tokens &&
+               kq_mask->ne[2] == 1 &&
+               kq_mask->ne[3] == 1;
+    }
+    if (mctx->can_use_implicit_causal(ubatch, cparams)) {
+        return false;
+    }
     const auto n_kv     = mctx->get_n_kv();
     const auto n_tokens = ubatch.n_tokens;
     const auto n_stream = cparams.kv_unified ? 1 : ubatch.n_seqs_unq;
@@ -74,6 +83,16 @@ static bool can_reuse_attn_mask(
         const llama_kv_cache_context * mctx,
         const llama_ubatch & ubatch,
         const llama_cparams & cparams) {
+    if (mctx->can_use_implicit_causal(ubatch, cparams)) {
+        return attn_mask.rows == nullptr &&
+               attn_mask.raw != nullptr &&
+               attn_mask.raw->type == GGML_TYPE_I32 &&
+               attn_mask.raw->ne[0] == 1 &&
+               attn_mask.raw->ne[1] == ubatch.n_tokens &&
+               attn_mask.raw->ne[2] == 1 &&
+               attn_mask.raw->ne[3] == 1;
+    }
+
     const uint32_t n_kv_rows = cparams.fused_kv_rows ? mctx->get_n_kv_rows() : 0;
     const uint32_t n_slices  = llama_kv_cache::get_n_kv_slices(ubatch);
     const auto     n_tokens  = ubatch.n_tokens;
@@ -110,6 +129,14 @@ static llm_attn_mask build_attn_inp_attn_mask(
     llm_attn_mask attn_mask;
 
     attn_mask.n_kv = mctx->get_n_kv();
+
+    if (mctx->can_use_implicit_causal(ubatch, cparams)) {
+        attn_mask.rows = nullptr;
+        attn_mask.raw = ggml_new_tensor_4d(ctx, GGML_TYPE_I32, 1, ubatch.n_tokens, 1, 1);
+        ggml_set_input(attn_mask.raw);
+        ggml_set_name(attn_mask.raw, "attn_inp_kq_mask");
+        return attn_mask;
+    }
 
     const uint32_t n_kv_rows = cparams.fused_kv_rows ? mctx->get_n_kv_rows() : 0;
 
@@ -3432,7 +3459,7 @@ ggml_tensor * llm_graph_context::build_attn(
     ggml_tensor * v = v_cur;
 
     // the KV values and the KQ bias are padded with zeros up to the KV dimension of the mask
-    const int64_t n_kv_pad = kq_mask->ne[0] - k->ne[2];
+    const int64_t n_kv_pad = (kq_mask->type == GGML_TYPE_I32 && kq_mask->ne[0] == 1) ? 0 : kq_mask->ne[0] - k->ne[2];
 
     k = ggml_pad(ctx0, k, 0, 0, n_kv_pad, 0);
     v = ggml_pad(ctx0, v, 0, 0, n_kv_pad, 0);

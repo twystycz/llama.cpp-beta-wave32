@@ -426,6 +426,7 @@ void llama_kv_cache::clear(bool data) {
         v_cells[s].reset();
         v_heads[s] = 0;
     }
+    causal_prefix_ok = true;
 
     if (data) {
         for (auto & [_, buf] : ctxs_bufs) {
@@ -485,6 +486,13 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
             if (new_head != cells.size() && new_head < head) {
                 head = new_head;
             }
+        }
+    }
+
+    if (n_stream == 1 && causal_prefix_ok) {
+        const auto & cells = v_cells[0];
+        if (cells.get_used() != cells.used_max_p1()) {
+            causal_prefix_ok = false;
         }
     }
 
@@ -658,6 +666,7 @@ void llama_kv_cache::seq_add(llama_seq_id seq_id, llama_pos p0, llama_pos p1, ll
     // If we freed up a slot, set head to it so searching can start there.
     // Otherwise we just start the next search from the beginning.
     head = new_head != cells.size() ? new_head : 0;
+    causal_prefix_ok = false;
 }
 
 void llama_kv_cache::seq_div(llama_seq_id seq_id, llama_pos p0, llama_pos p1, int d) {
@@ -1151,6 +1160,27 @@ void llama_kv_cache::apply_ubatch(const slot_info & sinfo, const llama_ubatch & 
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
         return;
+    }
+
+    if (n_stream == 1 && swa_type == LLAMA_SWA_TYPE_NONE && causal_prefix_ok) {
+        if (sinfo.n_stream() != 1) {
+            causal_prefix_ok = false;
+        } else {
+            for (uint32_t ii = 0; ii < sinfo.size(); ++ii) {
+                if (sinfo.idxs[0][ii] != (uint32_t) ubatch.pos[ii] ||
+                        !ubatch.n_seq_id || ubatch.n_seq_id[ii] != 1 ||
+                        !ubatch.seq_id || ubatch.seq_id[ii][0] != 0) {
+                    causal_prefix_ok = false;
+                    break;
+                }
+            }
+        }
+    }
+    if (n_stream == 1 && swa_type == LLAMA_SWA_TYPE_NONE && causal_prefix_ok) {
+        const auto & cells = v_cells[0];
+        if (cells.get_used() != cells.used_max_p1()) {
+            causal_prefix_ok = false;
+        }
     }
 
     // keep track of the max sequence position that we would overwrite with this ubatch
@@ -1937,6 +1967,14 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const 
     // the mask is left unallocated when the graph only stores K/V without attending
     if (attn_mask.raw && attn_mask.raw->buffer) {
         ggml_tensor * dst = attn_mask.raw;
+        if (dst->type == GGML_TYPE_I32 && dst->ne[0] == 1) {
+            GGML_ASSERT(ggml_backend_buffer_is_host(dst->buffer));
+            int32_t * data = (int32_t *) dst->data;
+            for (uint32_t i = 0; i < ubatch->n_tokens; ++i) {
+                data[i] = (int32_t) ubatch->pos[i];
+            }
+            return;
+        }
         const int32_t * rows = attn_mask.rows && attn_mask.rows->buffer ? (const int32_t *) attn_mask.rows->data : nullptr;
 
         const uint32_t n_tokens = ubatch->n_tokens;
@@ -3189,6 +3227,39 @@ uint32_t llama_kv_cache_context::get_n_kv() const {
 
 uint32_t llama_kv_cache_context::get_n_kv_rows() const {
     return n_kv_rows;
+}
+
+bool llama_kv_cache::can_use_implicit_causal(const llama_ubatch & ubatch, const llama_cparams & cparams) const {
+    static const bool enabled = []() {
+        const char * e = getenv("GGML_HIP_NO_IMPLICIT_CAUSAL");
+        return e == nullptr || atoi(e) == 0;
+    }();
+    if (!enabled || !causal_prefix_ok) {
+        return false;
+    }
+    if (!cparams.flash_attn || !cparams.causal_attn || cparams.n_seq_max != 1) {
+        return false;
+    }
+    if (swa_type != LLAMA_SWA_TYPE_NONE || n_stream != 1 || hparams.use_alibi ||
+            hparams.rope_type == LLAMA_ROPE_TYPE_MROPE || hparams.rope_type == LLAMA_ROPE_TYPE_IMROPE) {
+        return false;
+    }
+    if (ubatch.is_pos_2d()) {
+        return false;
+    }
+    const auto & cells = v_cells[0];
+    if (cells.get_has_shift() || cells.get_used() != cells.used_max_p1()) {
+        return false;
+    }
+    if (cells.get_used() == 0 && ubatch.n_seqs_unq <= 1) {
+        return true;
+    }
+    return ubatch.n_seqs_unq == 1 && ubatch.pos != nullptr && ubatch.seq_id != nullptr &&
+           ubatch.seq_id[0][0] == 0;
+}
+
+bool llama_kv_cache_context::can_use_implicit_causal(const llama_ubatch & ubatch, const llama_cparams & cparams) const {
+    return kv->can_use_implicit_causal(ubatch, cparams);
 }
 
 ggml_type llama_kv_cache_context::type_k() const {

@@ -1247,6 +1247,28 @@ static __global__ void flash_attn_stream_k_fixup_general(
     *dst = fattn_normalize(dst_val, rowsum);
 }
 
+template <int ncols1>
+static __global__ void flash_attn_implicit_causal_to_KV_max(
+        const int32_t * __restrict__ lim,
+        int * __restrict__ KV_max,
+        const int n_tokens,
+        const int n_kv_cols) {
+    const int tile = blockIdx.x;
+    const int j0   = tile * ncols1;
+    const int j1   = min(j0 + ncols1, n_tokens);
+    int max_lim = -1;
+    for (int j = j0 + threadIdx.x; j < j1; j += blockDim.x) {
+        max_lim = max(max_lim, lim[j]);
+    }
+    max_lim = warp_reduce_max<WARP_SIZE>(max_lim);
+    if (threadIdx.x == 0) {
+        const int kv_lim = max_lim >= 0
+            ? min(n_kv_cols, (max_lim / FATTN_KQ_STRIDE + 1) * FATTN_KQ_STRIDE)
+            : 0;
+        KV_max[tile] = kv_lim;
+    }
+}
+
 template<int D> // D == head size
 __launch_bounds__(D, 1)
 static __global__ void flash_attn_combine_results(
@@ -1341,7 +1363,8 @@ void launch_fattn(
     GGML_ASSERT(K->nb[0] == ggml_element_size(K));
     GGML_ASSERT(V->nb[0] == ggml_element_size(V));
 
-    GGML_ASSERT(!mask || mask->type == GGML_TYPE_F16);
+    const bool implicit_causal = mask && mask->type == GGML_TYPE_I32 && mask->ne[0] == 1 && !bias_indexed && !use_sparse && !kv_rows;
+    GGML_ASSERT(!mask || mask->type == GGML_TYPE_F16 || implicit_causal);
 
     ggml_cuda_pool & pool = ctx.pool();
     cudaStream_t main_stream = ctx.stream();
@@ -1481,22 +1504,34 @@ void launch_fattn(
     //     multiple sequences of possibly different lengths, or kv_rows lists that end with padding.
     // The scan reads ncols1 mask rows per tile, including the last tile.
     const bool scan_mask = !bias_indexed && !use_sparse && mask && mask->ne[2] == 1 && mask->ne[1]/ncols1 >= ntiles_x &&
-        n_kv_cols % FATTN_KQ_STRIDE == 0 && (Q->ne[1] >= 1024 || Q->ne[3] > 1 || kv_rows);
+        n_kv_cols % FATTN_KQ_STRIDE == 0 && (implicit_causal || Q->ne[1] >= 1024 || Q->ne[3] > 1 || kv_rows);
     if (scan_mask) {
-        const int64_t s31 = mask->nb[1] / sizeof(half2);
-        const int64_t s33 = mask->nb[3] / sizeof(half2);
+        if (implicit_causal) {
+            const dim3 blocks_num_KV_max(ntiles_x, Q->ne[3], 1);
+            const dim3 block_dim_KV_max(WARP_SIZE, 1, 1);
+            const int ne_KV_max = blocks_num_KV_max.x*blocks_num_KV_max.y;
 
-        const dim3 blocks_num_KV_max(ntiles_x, Q->ne[3], 1);
-        const dim3 block_dim_KV_max(FATTN_KQ_STRIDE/2, 1, 1);
+            KV_max.alloc(ne_KV_max);
+            ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num_KV_max, block_dim_KV_max, 0, main_stream);
+            ggml_cuda_kernel_launch(flash_attn_implicit_causal_to_KV_max<ncols1>, launch_params,
+                (const int32_t *) mask->data, KV_max.ptr, (int) Q->ne[1], (int) n_kv_cols);
+            CUDA_CHECK(cudaGetLastError());
+        } else {
+            const int64_t s31 = mask->nb[1] / sizeof(half2);
+            const int64_t s33 = mask->nb[3] / sizeof(half2);
 
-        const int ne_KV_max = blocks_num_KV_max.x*blocks_num_KV_max.y;
-        const int iter_k = n_kv_cols / FATTN_KQ_STRIDE;
+            const dim3 blocks_num_KV_max(ntiles_x, Q->ne[3], 1);
+            const dim3 block_dim_KV_max(FATTN_KQ_STRIDE/2, 1, 1);
 
-        KV_max.alloc(ne_KV_max);
-        ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num_KV_max, block_dim_KV_max, 0, main_stream);
-        ggml_cuda_kernel_launch(flash_attn_mask_to_KV_max<ncols1>, launch_params,
-            (const half2 *) mask->data, KV_max.ptr, iter_k, s31, s33);
-        CUDA_CHECK(cudaGetLastError());
+            const int ne_KV_max = blocks_num_KV_max.x*blocks_num_KV_max.y;
+            const int iter_k = n_kv_cols / FATTN_KQ_STRIDE;
+
+            KV_max.alloc(ne_KV_max);
+            ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num_KV_max, block_dim_KV_max, 0, main_stream);
+            ggml_cuda_kernel_launch(flash_attn_mask_to_KV_max<ncols1>, launch_params,
+                (const half2 *) mask->data, KV_max.ptr, iter_k, s31, s33);
+            CUDA_CHECK(cudaGetLastError());
+        }
     }
 
     // K/V are shared by all slices when read through kv_rows
@@ -1637,9 +1672,9 @@ void launch_fattn(
         int32_t(nb11 / sizeof(T_K_stride)), int32_t(nb12 / sizeof(T_K_stride)), int64_t(nb13 / sizeof(T_K_stride)),
         int32_t(nb21 / sizeof(T_V_stride)), int32_t(nb22 / sizeof(T_V_stride)), int64_t(nb23 / sizeof(T_V_stride)),
         mask ? mask->ne[1] : 0, mask ? mask->ne[2] : 0, mask ? mask->ne[3] : 0,
-        mask ? int32_t(mask->nb[1] / sizeof(half)) : 0,
-        mask ? int64_t(mask->nb[2] / sizeof(half)) : 0,
-        mask ? int64_t(mask->nb[3] / sizeof(half)) : 0,
+        mask ? (implicit_causal ? -1 : int32_t(mask->nb[1] / sizeof(half))) : 0,
+        mask ? (implicit_causal ?  0 : int64_t(mask->nb[2] / sizeof(half))) : 0,
+        mask ? (implicit_causal ?  0 : int64_t(mask->nb[3] / sizeof(half))) : 0,
         fattn_bias_indexed{bias_indexed ? (const float   *) bias->data : nullptr,
                            bias_indexed ? (const int32_t *) bias_idxs->data : nullptr,
                            bias_indexed ? bias->ne[0] : 0,

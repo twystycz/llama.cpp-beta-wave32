@@ -113,7 +113,7 @@ static __global__ void flash_attn_ext_vec(
     K += s13*sequence + s12*(head / gqa_ratio);
     V += s23*sequence + s22*(head / gqa_ratio);
 
-    const half * maskh  = bias_indexed || mask ? mask + s33*(sequence % ne33) + s32*(head % ne32) + s31*ic0 : nullptr;
+    const half * maskh  = bias_indexed || mask ? (s31 < 0 ? mask : mask + s33*(sequence % ne33) + s32*(head % ne32) + s31*ic0) : nullptr;
 
     const float slope = get_alibi_slope(max_bias, head, n_head_log2, m0, m1);
 
@@ -284,13 +284,15 @@ static __global__ void flash_attn_ext_vec(
         V += blockIdx.y*nthreads * s21;
     }
     if constexpr (!use_sparse) {
-        maskh += blockIdx.y*nthreads;
+        if (s31 >= 0) {
+            maskh += blockIdx.y*nthreads;
+        }
     }
     for (int k_VKQ_0 = blockIdx.y*nthreads; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nthreads,
              // Increment pointers after each loop:
              K += use_indirection ? 0 : gridDim.y*nthreads*s11,
              V += use_indirection ? 0 : gridDim.y*nthreads*s21,
-             maskh += use_sparse ? 0 : gridDim.y*nthreads) {
+             maskh += (use_sparse || s31 < 0) ? 0 : gridDim.y*nthreads) {
 
         // Calculate KQ tile and keep track of new maximum KQ values:
         float KQ_reg[ncols]; // KQ in registers.
@@ -322,6 +324,9 @@ static __global__ void flash_attn_ext_vec(
                     if (mask && (ncols == 1 || ic0 + j < int(ne01.z))) {
                         if constexpr (use_sparse) {
                             sum = row_k >= 0 ? sum + slope*__half2float(maskh[j*s31 + row_k]) : -INFINITY;
+                        } else if (s31 < 0) {
+                            const int32_t lim = ((const int32_t *) maskh)[ic0 + j];
+                            sum += (k_VKQ_0 + i_KQ <= lim) ? 0.0f : -INFINITY;
                         } else {
                             sum += slope*__half2float(maskh[j*ne11 + i_KQ]);
                         }

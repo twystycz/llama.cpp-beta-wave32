@@ -203,6 +203,9 @@ public:
     // padded length of the longest cell list of the slices; 0 if kv_rows are not used (multiple streams)
     uint32_t get_n_kv_rows(const llama_ubatch & ubatch) const;
 
+    // true when single-stream contiguous causal prefix holds so the dense [n_kv, n_tokens] f16 mask can be omitted
+    bool can_use_implicit_causal(const llama_ubatch & ubatch, const llama_cparams & cparams) const;
+
     // get views of the current state of the cache
     ggml_tensor * get_k(ggml_context * ctx, int32_t il, uint32_t n_kv, const slot_info & sinfo) const;
     ggml_tensor * get_v(ggml_context * ctx, int32_t il, uint32_t n_kv, const slot_info & sinfo) const;
@@ -343,6 +346,9 @@ private:
     // maps from a sequence id to a stream id
     std::vector<uint32_t> seq_to_stream;
 
+    // true when every used cell in stream 0 belongs to seq 0 with pos == cell index and no holes
+    mutable bool causal_prefix_ok = true;
+
     // pending stream copies that will be applied during the next update
     stream_copy_info sc_info;
 
@@ -428,6 +434,7 @@ public:
 
     uint32_t get_n_kv() const;
     uint32_t get_n_kv_rows() const;
+    bool can_use_implicit_causal(const llama_ubatch & ubatch, const llama_cparams & cparams) const;
 
     ggml_type type_k() const;
     ggml_type type_v() const;
