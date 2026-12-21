@@ -26,8 +26,9 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | **Raw Decode `tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`153.0 ± 0.8 tok/s`** | **`+34.7%`** |
 | **Long-Context Decode (`64K / 128K`)** | — | **`116.7 / 109.3 tok/s`** | — |
 | **Speculative `draft-mtp` (`n_max=1`, `-n 750`)** | `142.5 tok/s`* (`-n 300`) | **`194.2 tok/s`** | **`+36.3%`** |
+| **Speculative `draft-mtp` Peak (`n_max=1`, `-n 300`)** | `142.5 tok/s` (`-n 300`) | **`207.2 tok/s`** | **`+45.4%`** |
 
-*\*Earlier `v0.2` runs hit `198.5–204.7 tok/s` at `n_max=2` on a shorter, higher-acceptance prompt; standardized `-n 750` runs land around `~193–196 tok/s` with `n_max=1` (`-b 2048 -ub 2048 -tb 16`).*
+*\*Peak `-n 300` run on `v0.5` (`b0dc427`): `207.2 tok/s` (`spsc-short`), `204.7 tok/s` (`vec-dot`), `200.3 tok/s` (`quicksort`). Standardized longer `-n 750` runs land around `~194.2 tok/s`.*
 
 ### Muse Glimmer 1.5 (`30B UD-Q4_K_XL`, `q8_0/q8_0` KV)
 
@@ -82,15 +83,15 @@ Full per-commit details, `tok/cycle` metrics, and WDDM VRAM logs are in [RELEASE
 
 ---
 
-## Live Demo (`v0.2` Capture)
+## Live Demo — 4,621.7 tok/s Prefill · 151.6 Raw · 204.1 draft-mtp
 
 <div align="center">
 
-![llama-cli 201.2 tok/s draft-mtp and llama-bench 4,520.1 tok/s pp2048 on Windows](docs/assets/demo-wave32-v02.gif)
+![llama-cli 204.1 tok/s draft-mtp and llama-bench 4,621.7 tok/s pp2048 on Windows (v0.5 b0dc427)](docs/assets/demo-wave32-v05.gif)
 
 </div>
 
-*Unedited Windows Terminal capture from `v0.2`: `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`201.2 tok/s`** (`draft-mtp n_max=2`, short 16-token warmup prompt), followed by `llama-bench` at **`4,520.1 tok/s` `pp2048`** and **`146.9 tok/s` `tg128`**.*
+*Unedited Windows Terminal capture from `v0.5-beta-wave32` (`b0dc427`): `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`204.1 tok/s`** (`draft-mtp n_max=1`, `-n 300`, short SPSC prompt), followed by `llama-bench` at **`4,621.7 tok/s` `pp2048`** and **`151.6 tok/s` `tg128`** (`-lm dio`).*
 
 ---
 

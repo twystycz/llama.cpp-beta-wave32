@@ -51,6 +51,7 @@ Long-context memory audit and FlashAttention compute-buffer overhaul for **Muse 
 | **`tg128` (`64K`, `-lm auto`)** | `111.3 tok/s` (`v0.2`) | **`116.69 ± 1.35 tok/s`** | **`+4.84%`** |
 | **`tg128` (`128K`, `-lm auto`)** | `99.3 tok/s` (`v0.2`) | **`109.30 ± 0.60 tok/s`** | **`+10.07%`** |
 | **`draft-mtp` `n_max=1`** (`-n 750`) | `195.3 tok/s` | **`194.2 tok/s`** (`-b/-ub 2048 -tb 16`) | 3-rep default: `182.4 / 192.4 / 193.8` |
+| **`draft-mtp` `n_max=1` peak** (`-n 300`) | `204.7 tok/s` (`v0.2`) | **`207.2 tok/s`** (`spsc-short`) | **`+45.4%`** vs stock (`vec-dot`: `204.7`) |
 
 *Verification (all 15 `test-backend-ops` runs `rc=0` on `ROCm0`): `MUL_MAT` (`q3_K` `55/55`, `q4_K` `147/147`, `q5_K` `92/92`, `bf16` `241/241`), `MUL_MAT_FUSION` (`1955/1955`), `MUL_MAT_ID` (`1518/1518`), `ROPE` (`714/714`), `RMS_NORM` (`121/121`), `SET_ROWS` (`212/212`), `ARGMAX` (`10/10`), `GATED_DELTA_NET` (`94/94`), `DSV4_HC_PRE` (`18/18`), `DSV4_HC_POST` (`23/23`), `FLASH_ATTN_EXT` (`q8_0/q8_0` `378/378`, `f16/f16 d=128` `853/853`). Greedy parity passed for both implicit causal (`PARITY_MATCH=True`) and 4-chunk `GGML_HIP_F16_KV_CHUNK=512` (`PARITY_MATCH=True`). `test-qwen4-hip-kernels` passes all fused checks (`2.2e-8`–`3.6e-6`) and QSA sparse FAttn (`2.9e-5`–`1.0e-4`) with the known pre-existing multi-slot hipGraph bucket diff (`7.94e-3`).*
 
