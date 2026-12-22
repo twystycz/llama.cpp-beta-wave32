@@ -1308,6 +1308,18 @@ struct ggml_backend_sched {
     int n_prefetched;
     int prefetch_split;     // the split that reads the prefetched inputs
     int prefetch_backend_id; // the backend that copies them
+
+    // pinned host staging ring for non-blocking async H2D input copies
+    static constexpr int    HOST_STAGE_SLOTS = 4;
+    static constexpr size_t HOST_STAGE_BYTES = 1024 * 1024;
+    ggml_backend_buffer_t   host_stage_bufs[GGML_SCHED_MAX_BACKENDS][HOST_STAGE_SLOTS];
+    uint8_t *               host_stage_ptrs[GGML_SCHED_MAX_BACKENDS][HOST_STAGE_SLOTS];
+    ggml_backend_event_t    host_stage_events[GGML_SCHED_MAX_BACKENDS][HOST_STAGE_SLOTS];
+    bool                    host_stage_pending[GGML_SCHED_MAX_BACKENDS][HOST_STAGE_SLOTS];
+    size_t                  host_stage_offs[GGML_SCHED_MAX_BACKENDS];
+    int                     host_stage_slot[GGML_SCHED_MAX_BACKENDS];
+    bool                    host_stage_used[GGML_SCHED_MAX_BACKENDS];
+    bool                    host_stage_tried[GGML_SCHED_MAX_BACKENDS];
 };
 
 #define hash_id(tensor) ggml_hash_find_or_insert(&sched->hash_set, tensor)
@@ -2251,7 +2263,63 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
     if (sched->fast_async_host_input[split_backend_id] && sched->events[split_backend_id][sched->cur_copy] == NULL &&
             ggml_backend_dev_type(ggml_backend_get_device(input_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU &&
             ggml_backend_buffer_is_host(input_buf) && !ggml_backend_sched_is_host_weight(input) && ggml_nbytes(input) > 0) {
-        ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, ggml_nbytes(input));
+        static const bool stage_disabled = []() {
+            const char * env = getenv("GGML_HIP_NO_HOST_STAGE");
+            return env != nullptr && atoi(env) != 0;
+        }();
+        const size_t sz = ggml_nbytes(input);
+        const size_t aligned_sz = (sz + 63) & ~size_t(63);
+        if (!stage_disabled && sz <= 256 * 1024) {
+            if (!sched->host_stage_tried[split_backend_id]) {
+                sched->host_stage_tried[split_backend_id] = true;
+                ggml_backend_dev_t dev = ggml_backend_get_device(split_backend);
+                ggml_backend_buffer_type_t host_buft = ggml_backend_dev_host_buffer_type(dev);
+                bool ok = host_buft != NULL;
+                if (ok) {
+                    for (int s = 0; s < ggml_backend_sched::HOST_STAGE_SLOTS; s++) {
+                        ggml_backend_buffer_t hb = ggml_backend_buft_alloc_buffer(host_buft, ggml_backend_sched::HOST_STAGE_BYTES);
+                        ggml_backend_event_t  ev = ggml_backend_event_new(dev);
+                        if (!hb || !ev || ggml_backend_buffer_get_type(hb) != host_buft) {
+                            if (hb) ggml_backend_buffer_free(hb);
+                            if (ev) ggml_backend_event_free(ev);
+                            ok = false;
+                            break;
+                        }
+                        sched->host_stage_bufs[split_backend_id][s] = hb;
+                        sched->host_stage_ptrs[split_backend_id][s] = (uint8_t *) ggml_backend_buffer_get_base(hb);
+                        sched->host_stage_events[split_backend_id][s] = ev;
+                    }
+                    if (!ok) {
+                        for (int s = 0; s < ggml_backend_sched::HOST_STAGE_SLOTS; s++) {
+                            if (sched->host_stage_bufs[split_backend_id][s]) {
+                                ggml_backend_buffer_free(sched->host_stage_bufs[split_backend_id][s]);
+                                sched->host_stage_bufs[split_backend_id][s] = NULL;
+                                sched->host_stage_ptrs[split_backend_id][s] = NULL;
+                            }
+                            if (sched->host_stage_events[split_backend_id][s]) {
+                                ggml_backend_event_free(sched->host_stage_events[split_backend_id][s]);
+                                sched->host_stage_events[split_backend_id][s] = NULL;
+                            }
+                        }
+                    }
+                }
+            }
+            const int slot = sched->host_stage_slot[split_backend_id];
+            uint8_t * base = sched->host_stage_ptrs[split_backend_id][slot];
+            if (base != NULL && sched->host_stage_offs[split_backend_id] + aligned_sz <= ggml_backend_sched::HOST_STAGE_BYTES) {
+                if (!sched->host_stage_used[split_backend_id] && sched->host_stage_pending[split_backend_id][slot]) {
+                    ggml_backend_event_synchronize(sched->host_stage_events[split_backend_id][slot]);
+                    sched->host_stage_pending[split_backend_id][slot] = false;
+                }
+                uint8_t * dst = base + sched->host_stage_offs[split_backend_id];
+                memcpy(dst, input->data, sz);
+                ggml_backend_tensor_set_async(split_backend, input_cpy, dst, 0, sz);
+                sched->host_stage_offs[split_backend_id] += aligned_sz;
+                sched->host_stage_used[split_backend_id] = true;
+                return false;
+            }
+        }
+        ggml_backend_tensor_set_async(split_backend, input_cpy, input->data, 0, sz);
         return true;
     }
 
@@ -2440,12 +2508,22 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         }
         bool host_read_pending = false;
         int n_copied = 0;
+        sched->host_stage_offs[split_backend_id] = 0;
+        sched->host_stage_used[split_backend_id] = false;
         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
             struct ggml_tensor * input = split->inputs[input_id];
             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
                 host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
                 n_copied++;
             }
+        }
+        if (sched->host_stage_used[split_backend_id]) {
+            const int slot = sched->host_stage_slot[split_backend_id];
+            ggml_backend_event_record(sched->host_stage_events[split_backend_id][slot], split_backend);
+            sched->host_stage_pending[split_backend_id][slot] = true;
+            sched->host_stage_slot[split_backend_id] = (slot + 1) % ggml_backend_sched::HOST_STAGE_SLOTS;
+            sched->host_stage_used[split_backend_id] = false;
+            sched->host_stage_offs[split_backend_id] = 0;
         }
         // the host data of async copies can be overwritten by later splits or by the user after this function returns
         if (host_read_pending) {
@@ -2640,6 +2718,14 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
     for (int b = 0; b < sched->n_backends; b++) {
         for (int c = 0; c < sched->n_copies; c++) {
             ggml_backend_event_free(sched->events[b][c]);
+        }
+        for (int s = 0; s < ggml_backend_sched::HOST_STAGE_SLOTS; s++) {
+            if (sched->host_stage_bufs[b][s]) {
+                ggml_backend_buffer_free(sched->host_stage_bufs[b][s]);
+            }
+            if (sched->host_stage_events[b][s]) {
+                ggml_backend_event_free(sched->host_stage_events[b][s]);
+            }
         }
         ggml_backend_event_free(sched->prefetch_events[b]);
     }
