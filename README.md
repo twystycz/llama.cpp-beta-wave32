@@ -36,16 +36,18 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 | Workload | `v0.6` (`40e6106`) | `v0.7` (`2e4016f`) | `v0.7` vs `v0.6` |
 | :--- | ---: | ---: | :--- |
 | **Raw Decode `tg128`** *(base `78ef025`: `42.7`)* | `51.5 tok/s` | **`51.5 tok/s`** (`+20.5%` vs base) | flat |
-| **Verify Batch `pp8 @ d=32K`** (`-r 3`) | `238.34 ± 10.12 tok/s` (`33.57 ms`) | **`243.94 ± 9.27 tok/s`** (`32.79 ms`) | **`+2.4%` (`-0.77 ms`)** |
-| **Verify Batch `pp8 @ d=64K`** (`-r 3`) | `199.57 ± 3.69 tok/s` (`40.09 ms`) | **`206.78 ± 2.85 tok/s`** (`38.69 ms`) | **`+3.6%` (`-1.40 ms`)** |
-| **Verify Batch `pp8 @ d=128K`** (`-r 5`) | `142.50 ± 10.22 tok/s` (`56.14 ms`) | **`149.66 ± 8.15 tok/s`** (`53.45 ms`) | **`+5.0%` (`-2.69 ms`)** |
+| **Verify Batch `pp8 @ d=32K`** (`-ub 512`, `-r 3`) | `238.34 ± 10.12 tok/s` (`33.57 ms`) | **`243.94 ± 9.27 tok/s`** (`32.79 ms`) | **`+2.4%` (`-0.77 ms`)** |
+| **Verify Batch `pp8 @ d=64K`** (`-ub 512`, `-r 3`) | `199.57 ± 3.69 tok/s` (`40.09 ms`) | **`206.78 ± 2.85 tok/s`** (`38.69 ms`) | **`+3.6%` (`-1.40 ms`)** |
+| **Verify Batch `pp8 @ d=128K`** (`-ub 512` default, `-r 5`) | `142.50 ± 10.22 tok/s` (`56.14 ms`) | **`149.66 ± 8.15 tok/s`** (`53.45 ms`) | **`+5.0%` (`-2.69 ms`)** |
+| **Verify Batch `pp8 @ d=128K`** (`-b 2048 -ub 2048 -lm dio`, `-r 3`) | `141.81 ± 6.65 tok/s` (`56.41 ms`) | **`175.69 ± 10.59 tok/s`** (`45.53 ms`) | **`+23.9%` (`-10.88 ms`)** |
+| **Verify Batch `pp8 @ d=256K`** (`-b 2048 -ub 2048 -lm dio`, `-r 5`) | `95.69 ± 2.00 tok/s` (`83.60 ms`) | **`133.45 ± 5.22 tok/s`** (`59.95 ms`) | **`+39.5%` (`-23.66 ms`)** |
 | **DFlash-2 Code + LoRA `:1.1`** (`quicksort`, `-n 512`, `372/963`) | `32.27 ms/cy` (`113.9 tok/s`) | **`31.81 ms/cy`** (`115.6 tok/s`, `+124.5%` vs raw) | **`-1.4%` ms/cy (`+1.4%` t/s)** |
 | **DFlash-2 Prose + LoRA `:1.1`** (`Infinity Cache`, `-n 512`, `323/1301`) | `31.57 ms/cy` (`86.1 tok/s`) | `31.67 ms/cy` (`85.8 tok/s`) | flat *(ABBA: `-1.1%` ms/cy)* |
 | **DFlash-2 Code + LoRA @ `d≈34K`** (`-ub 2048 -n 128`, exact `651/651`) | `161.9 tok/s` (`986.1` pp) | **`167.6 tok/s`** (`992.2` pp) | **`+3.5%`** |
 | **DFlash-2 Code + LoRA @ `d≈64K`** (`-c 131072 -ub 2048 -n 256`) | `45.44 ms/cy` (`93.5 tok/s`, `195/407`) | **`43.76 ms/cy`** (`121.4 tok/s`, `207/332`) | **`-3.7%` ms/cy (`-1.68 ms/cy`)** |
 | **DFlash-2 Peak Burst** (`256K -ub 2048`, `1.9K` `-n 64`) | **`195.0 tok/s`** (`917.8` pp) | **`195.0 tok/s`** *(+278.6% vs raw)* | flat |
 
-*On the `d≈64K` run, `93.5 → 121.4 tok/s` includes a 1-ULP tie-break acceptance shift (`195/407 → 207/332` after `109` shared chars); **`ms/cycle` (`45.44 → 43.76`, `-1.68 ms/cy`)** isolates the true kernel speedup. Short-context `NO_HOST_STAGE` (`671/671`) and `d≈34K` `<4,4,8>` (`651/651`) both match bitwise exactly.*
+*On the `d≈64K` run, `93.5 → 121.4 tok/s` includes a 1-ULP tie-break acceptance shift (`195/407 → 207/332` after `109` shared chars); **`ms/cycle` (`45.44 → 43.76`, `-1.68 ms/cy`)** isolates the true kernel speedup. Short-context `NO_HOST_STAGE` (`671/671`) and `d≈34K` `<4,4,8>` (`651/651`) both match bitwise exactly. At `128K` (`PB=18`), both `-ub 2048` and `-lm dio` are required for the full `+23.9%` jump (`-b 512 -ub 512 -lm dio`: `151.36 ± 11.81`; `-b 2048 -ub 2048 -lm mmap`: `152.03 ± 9.68 tok/s`).*
 
 ---
 
@@ -76,7 +78,7 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 | Release | Code Commit | Headline Wins |
 | :--- | :--- | :--- |
-| **`v0.7`** | `2e4016f` | **Wave32 GQA-shared `q8_0` FlashAttention** (`K≥16K`, `pp8 @ 32K +2.4%`, `64K +3.6%`, `128K +5.0%`, `64K` DFlash-2 **`-1.68 ms/cy`**), **4-slot pinned host H2D staging ring** (`-0.34` to `-0.63 ms/cy`, zero blocking sync). |
+| **`v0.7`** | `2e4016f` | **Wave32 GQA-shared `q8_0` FlashAttention** (`K≥16K`; `-b 2048 -ub 2048 -lm dio` `pp8 @ 128K` **`+23.9%`**, `256K` **`+39.5%`**; `64K` DFlash-2 **`-1.68 ms/cy`**), **4-slot pinned host H2D staging ring** (`-0.34` to `-0.63 ms/cy`, zero blocking sync). |
 | **`v0.6`** | `40e6106` | **Fused rank-1 `F32` LoRA** (`416 → 104` launches, `+3.2%` single+LoRA, `-3.9%` to `-4.5%` DFlash-2 `ms/cy`), **DFlash-2 reserve cap** (`-908.1 MiB` @ `-ub 2048`), **fused `dflash2_conv` `vec4`**. |
 | **`v0.5`** | `b0dc427` | **`1M` Muse compute VRAM `-91.9%`** (`2,118.5 → 171.5 MiB`), zero-spill **`640K` DFlash-2+LoRA** & **`1M` single**, Qwen4 `tg128` `153.0 tok/s`. |
 | **`v0.4`** | `93e71ce` | Muse `tg128` `+4.0%`, `pp8` `+4.7%`, `pp16` `+8.9%`, DFlash-2 `-3.1%` / `-3.9%` `ms/cy` (4-out `Q+K+V+gate`, `FWHT<128>` fusion, warp stagger, large `lm_head` NT). |

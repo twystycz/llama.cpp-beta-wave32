@@ -43,7 +43,7 @@
     <text x="476" y="35" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#30d158">MTP / DFlash-2</text>
     <line x1="22" y1="52" x2="476" y2="52" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <text x="22" y="76" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#e5e5ea">• GQA-shared q8_0 FlashAttention (v0.7, K≥16K, +5.0% @ 128K)</text>
+    <text x="22" y="76" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#e5e5ea">• GQA-shared q8_0 FA (v0.7, +23.9% 128K, +39.5% 256K)</text>
     <text x="22" y="99" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#e5e5ea">• 4-slot pinned H2D staging ring (v0.7, zero sync stall)</text>
     <text x="22" y="122" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#a1a1a6">• Fused DFlash-2 conv vec4 · dense Q4_K SwiGLU · GPU argmax</text>
   </g>

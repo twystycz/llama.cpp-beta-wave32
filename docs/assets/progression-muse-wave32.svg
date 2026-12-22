@@ -24,22 +24,22 @@
     <text x="468" y="32" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" fill="#0a84ff">higher = better</text>
     <line x1="24" y1="46" x2="468" y2="46" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <!-- max 243.9 -> 196px -->
+    <!-- max 206.8 -> 196px -->
     <g transform="translate(24, 68)" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">
-      <text x="0" y="10" fill="#8e8e93">32K</text>
-      <rect x="48" y="1" width="191" height="6" rx="3" fill="#484852"/>
+      <text x="0" y="10" fill="#8e8e93">64K</text>
+      <rect x="48" y="1" width="189" height="6" rx="3" fill="#484852"/>
       <rect x="48" y="9" width="196" height="6" rx="3" fill="#0a84ff"/>
-      <text x="444" y="11" text-anchor="end" fill="#d1d1d6">238.3 → 243.9 t/s (+2.4%)</text>
+      <text x="444" y="11" text-anchor="end" fill="#d1d1d6">199.6 → 206.8 t/s (+3.6%)</text>
 
-      <text x="0" y="46" fill="#8e8e93">64K</text>
-      <rect x="48" y="37" width="160" height="6" rx="3" fill="#484852"/>
+      <text x="0" y="46" font-weight="600" fill="#f5f5f7">128K</text>
+      <rect x="48" y="37" width="134" height="6" rx="3" fill="#484852"/>
       <rect x="48" y="45" width="166" height="6" rx="3" fill="#0a84ff"/>
-      <text x="444" y="47" text-anchor="end" font-weight="600" fill="#f5f5f7">199.6 → 206.8 t/s (+3.6%)</text>
+      <text x="444" y="47" text-anchor="end" font-weight="600" fill="#f5f5f7">141.8 → 175.7 t/s (+23.9%)</text>
 
-      <text x="0" y="82" font-weight="600" fill="#f5f5f7">128K</text>
-      <rect x="48" y="73" width="115" height="6" rx="3" fill="#484852"/>
-      <rect x="48" y="81" width="120" height="6" rx="3" fill="#0a84ff"/>
-      <text x="444" y="83" text-anchor="end" font-weight="600" fill="#f5f5f7">142.5 → 149.7 t/s (+5.0%)</text>
+      <text x="0" y="82" font-weight="600" fill="#f5f5f7">256K</text>
+      <rect x="48" y="73" width="91" height="6" rx="3" fill="#484852"/>
+      <rect x="48" y="81" width="126" height="6" rx="3" fill="#0a84ff"/>
+      <text x="444" y="83" text-anchor="end" font-weight="600" fill="#f5f5f7">95.7 → 133.5 t/s (+39.5%)</text>
     </g>
   </g>
 
@@ -63,13 +63,13 @@
       <text x="444" y="47" text-anchor="end" fill="#d1d1d6">32.07 → 31.73 ms (-1.1%)</text>
 
       <text x="0" y="82" font-weight="600" fill="#f5f5f7">64K Code</text>
-      <rect x="74" y="73" width="184" height="6" rx="3" fill="#484852"/>
-      <rect x="74" y="81" width="178" height="6" rx="3" fill="#30d158"/>
-      <text x="444" y="83" text-anchor="end" font-weight="600" fill="#f5f5f7">45.61 → 44.21 ms (-3.1%)</text>
+      <rect x="74" y="73" width="183" height="6" rx="3" fill="#484852"/>
+      <rect x="74" y="81" width="177" height="6" rx="3" fill="#30d158"/>
+      <text x="444" y="83" text-anchor="end" font-weight="600" fill="#f5f5f7">45.44 → 43.76 ms (-3.7%)</text>
     </g>
   </g>
 
   <text x="36" y="304" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">
-    pp8 128K uses -r 5 (142.50±10.22 → 149.66±8.15 t/s) · 34K Code+LoRA: 161.9 → 167.6 t/s (+3.5%, bitwise exact) · 64K Code+LoRA: -1.40 ms/cy.
+    64K: -ub 512 · 128K/256K: -b 2048 -ub 2048 -lm dio (PB=18 vs OFF) · 128K -ub 512: 151.4 · -lm mmap: 152.0 · 512K micro-bench: -37.1% (PB=18).
   </text>
 </svg>
