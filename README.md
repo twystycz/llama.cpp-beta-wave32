@@ -19,11 +19,11 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 ### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `q8_0/q8_0` KV)
 
-*Verified flat vs `v0.6` (`40e6106`) — warm `ABBA` `-ub 512 -r 3`: `pp2048` `3,127.9` vs `3,112.8 tok/s` (`-0.5%`), `tg128` `147.4` vs `146.9 tok/s` (`-0.3%`). Headline `-ub 2048 -lm dio` table below carried from `v0.6` same-session A/B.*
+*Verified flat vs `v0.6` (`40e6106`) — warm `ABBA` `-ub 512 -r 3`: `pp2048` `3,127.9` vs `3,112.8 tok/s` (`-0.5%`), `tg128` `147.4` vs `146.9 tok/s` (`-0.3%`). Fresh `v0.7` (`2e4016f`) `-b 2048 -ub 2048 -t 16 -lm dio --prio 2 --poll 100 -r 5` run hit **`4,564.2 ± 44.7 tok/s`** `pp2048` (warm `v0.5` vs `v0.7`: `4,509.4` vs `4,515.9`; `64K` `-r 3`: `3,479.6` vs `3,558.7 tok/s`).*
 
 | Workload | Stock `llama.cpp` (`756aea7`) | `v0.6` (`40e6106`) | `v0.7` (`2e4016f`) | vs Stock |
 | :--- | ---: | ---: | ---: | ---: |
-| **Prefill `pp2048` (`d=0`, `-ub 2048`)** | `2,356.9 tok/s` | `4,498.3 tok/s` | **`4,498.3 tok/s`** *(flat)* | **`+90.9%`** |
+| **Prefill `pp2048` (`d=0`, `-ub 2048`)** | `2,356.9 tok/s` | `4,498.3 tok/s` | **`4,564.2 tok/s`** *(peak: `4,621.7`)* | **`+93.7%`** (`+96.1%` peak) |
 | **Prefill `pp2048` (`64K`, `-ub 2048`)** | `1,034.7 tok/s` | `3,582.2 tok/s` | **`3,582.2 tok/s`** *(flat)* | **`+246.2%`** |
 | **Raw Decode `tg128` (`d=0`)** | `113.6 tok/s` | `147.6 tok/s` | **`147.6 tok/s`** *(flat)* | **`+29.9%`** |
 | **Long-Context Decode (`64K`)** | — | `116.3 tok/s` | **`116.3 tok/s`** *(flat)* | exact tie |
