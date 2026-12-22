@@ -84,7 +84,7 @@ struct ggml_cuda_flash_attn_ext_f16_extra_data {
 static inline int64_t ggml_cuda_fattn_get_f16_kv_chunk(const ggml_tensor * dst) {
     static const int64_t chunk_kv = []() -> int64_t {
         const char * env = getenv("GGML_HIP_F16_KV_CHUNK");
-        return env != nullptr ? std::atoll(env) : 65536;
+        return env != nullptr ? std::atoll(env) : 8192;
     }();
     if (chunk_kv <= 0 || chunk_kv % 256 != 0) {
         return 0;
