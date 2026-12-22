@@ -105,13 +105,13 @@ static inline int64_t ggml_cuda_fattn_get_f16_kv_chunk(const ggml_tensor * dst, 
     if (K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
         return 0;
     }
-    // Keep persistent scratch reservation sized for max_chunk (default 65536),
-    // but use 8192 at runtime for prefill (Q->ne[1] >= 128) to fit RDNA 3 Infinity Cache
-    // without adding chunk-combine overhead to deep decode (tg128).
-    // Explicit GGML_HIP_F16_KV_CHUNK caps both reserve and runtime.
-    const int64_t chunk_kv = (!for_alloc && env_chunk_kv < 0 && Q && Q->ne[1] >= 128)
-        ? std::min<int64_t>(max_chunk, 8192)
-        : max_chunk;
+    // Default to 65536 for both reservation and runtime (matches v0.5).
+    // Smaller runtime chunks (e.g. 8192) help Muse 64K -ub 512 slightly (~+1.2%),
+    // but cause large regressions on Qwen4 64K pp2048 (-32% swing).
+    // Explicit GGML_HIP_F16_KV_CHUNK=N overrides both reserve and runtime (0 disables).
+    const int64_t chunk_kv = max_chunk;
+    (void) for_alloc;
+    (void) Q;
     if (K->ne[3] != 1 || V->ne[3] != 1 || K->ne[1] != V->ne[1] || K->ne[1] <= chunk_kv) {
         return 0;
     }
