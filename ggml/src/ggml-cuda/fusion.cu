@@ -3552,6 +3552,138 @@ static int ggml_cuda_try_fuse_sigmoid_mul_mmvq(ggml_backend_cuda_context * cuda_
     return 2;
 }
 
+static __global__ void lora_rank1_add_f32(
+        const float * __restrict__ a,
+        const float * __restrict__ x,
+        const float * __restrict__ b,
+        const float * __restrict__ res,
+        float * __restrict__ dst,
+        const int k_in,
+        const int n_out,
+        const int x_stride,
+        const int res_stride,
+        const int dst_stride,
+        const float scale) {
+    const int tok = blockIdx.x;
+    const int tid = threadIdx.x;
+    constexpr int nwarps = 8; // 256 / 32
+
+    const float * xt = x + (int64_t) tok * x_stride;
+    float sum = 0.0f;
+    if ((k_in & 3) == 0 && (x_stride & 3) == 0) {
+        const float4 * a4 = (const float4 *) a;
+        const float4 * x4 = (const float4 *) xt;
+        const int k4 = k_in >> 2;
+        for (int j = tid; j < k4; j += blockDim.x) {
+            const float4 av = a4[j];
+            const float4 xv = x4[j];
+            sum += av.x * xv.x + av.y * xv.y + av.z * xv.z + av.w * xv.w;
+        }
+    } else {
+        for (int j = tid; j < k_in; j += blockDim.x) {
+            sum += a[j] * xt[j];
+        }
+    }
+
+    sum = warp_reduce_sum<WARP_SIZE>(sum);
+    __shared__ float wsum[nwarps];
+    const int warp = tid / WARP_SIZE;
+    const int lane = tid % WARP_SIZE;
+    if (lane == 0) {
+        wsum[warp] = sum;
+    }
+    __syncthreads();
+    if (warp == 0) {
+        float dot = (lane < nwarps) ? wsum[lane] : 0.0f;
+        dot = warp_reduce_sum<nwarps>(dot);
+        if (lane == 0) {
+            wsum[0] = dot * scale;
+        }
+    }
+    __syncthreads();
+    const float s = wsum[0];
+
+    const float * rt = res + (int64_t) tok * res_stride;
+    float * dt = dst + (int64_t) tok * dst_stride;
+    if ((n_out & 3) == 0 && (res_stride & 3) == 0 && (dst_stride & 3) == 0) {
+        const float4 * b4 = (const float4 *) b;
+        const float4 * r4 = (const float4 *) rt;
+        float4 * d4 = (float4 *) dt;
+        const int n4 = n_out >> 2;
+        for (int j = tid; j < n4; j += blockDim.x) {
+            const float4 bv = b4[j];
+            const float4 rv = r4[j];
+            d4[j] = make_float4(rv.x + s * bv.x, rv.y + s * bv.y, rv.z + s * bv.z, rv.w + s * bv.w);
+        }
+    } else {
+        for (int j = tid; j < n_out; j += blockDim.x) {
+            dt[j] = rt[j] + s * b[j];
+        }
+    }
+}
+
+static bool ggml_cuda_match_lora_rank1_add(
+        const ggml_cgraph * cgraph, int i,
+        const ggml_tensor * & a, const ggml_tensor * & x, const ggml_tensor * & b,
+        const ggml_tensor * & res, ggml_tensor * & dst, float & scale) {
+    static const bool disabled = getenv("GGML_HIP_NO_LORA_FUSE") != nullptr && std::atoi(getenv("GGML_HIP_NO_LORA_FUSE")) != 0;
+    if (disabled || i + 3 >= cgraph->n_nodes) {
+        return false;
+    }
+    const ggml_tensor * n0 = cgraph->nodes[i + 0]; // MUL_MAT(a, x)
+    const ggml_tensor * n1 = cgraph->nodes[i + 1]; // MUL_MAT(b, n0)
+    const ggml_tensor * n2 = cgraph->nodes[i + 2]; // SCALE(n1)
+    ggml_tensor *       n3 = cgraph->nodes[i + 3]; // ADD(res, n2) or ADD(n2, res)
+
+    if (n0->op != GGML_OP_MUL_MAT || n1->op != GGML_OP_MUL_MAT || n2->op != GGML_OP_SCALE || n3->op != GGML_OP_ADD) {
+        return false;
+    }
+    if (n1->src[1] != n0 || n2->src[0] != n1) {
+        return false;
+    }
+    const ggml_tensor * res_cand = nullptr;
+    if (n3->src[0] == n2) {
+        res_cand = n3->src[1];
+    } else if (n3->src[1] == n2) {
+        res_cand = n3->src[0];
+    } else {
+        return false;
+    }
+    a = n0->src[0];
+    x = n0->src[1];
+    b = n1->src[0];
+    if (!a || !x || !b || !res_cand) {
+        return false;
+    }
+    // Rank-1 F32 only, small decode/verify batch (n_tokens <= 8)
+    if (a->type != GGML_TYPE_F32 || x->type != GGML_TYPE_F32 || b->type != GGML_TYPE_F32 ||
+        res_cand->type != GGML_TYPE_F32 || n3->type != GGML_TYPE_F32) {
+        return false;
+    }
+    if (a->ne[1] != 1 || a->ne[2] != 1 || a->ne[3] != 1 ||
+        b->ne[0] != 1 || b->ne[2] != 1 || b->ne[3] != 1 ||
+        x->ne[2] != 1 || x->ne[3] != 1 || x->ne[1] < 1 || x->ne[1] > 8 ||
+        res_cand->ne[2] != 1 || res_cand->ne[3] != 1 ||
+        res_cand->ne[0] != b->ne[1] || res_cand->ne[1] != x->ne[1] ||
+        n3->ne[0] != b->ne[1] || n3->ne[1] != x->ne[1] || n3->ne[2] != 1 || n3->ne[3] != 1) {
+        return false;
+    }
+    if (!ggml_is_contiguous(a) || !ggml_is_contiguous(b) ||
+        x->nb[0] != sizeof(float) || res_cand->nb[0] != sizeof(float) || n3->nb[0] != sizeof(float)) {
+        return false;
+    }
+    float s = 0.0f, bias = 0.0f;
+    memcpy(&s,    (const float *) n2->op_params + 0, sizeof(float));
+    memcpy(&bias, (const float *) n2->op_params + 1, sizeof(float));
+    if (bias != 0.0f) {
+        return false;
+    }
+    res   = res_cand;
+    dst   = n3;
+    scale = s;
+    return true;
+}
+
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
         return n;
@@ -3581,6 +3713,32 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     const bool scaled_mm = (node->op == GGML_OP_MUL_MAT || node->op == GGML_OP_MUL_MAT_ID) && ggml_get_src_scale(node, 0);
 
     if (node->op == GGML_OP_MUL_MAT && !scaled_mm) {
+        const ggml_tensor * lr_a = nullptr, * lr_x = nullptr, * lr_b = nullptr, * lr_res = nullptr;
+        ggml_tensor * lr_dst = nullptr;
+        float lr_scale = 0.0f;
+        if (ggml_cuda_match_lora_rank1_add(cgraph, i, lr_a, lr_x, lr_b, lr_res, lr_dst, lr_scale)) {
+            const int out_idx = i + 3;
+            if (ggml_cuda_check_fusion_memory_ranges(cgraph, i, 4, &out_idx, 1, lr_res)) {
+                const dim3 grid_dims((unsigned int) lr_x->ne[1], 1, 1);
+                const dim3 block_dims(256, 1, 1);
+                const ggml_cuda_kernel_launch_params launch_params = { grid_dims, block_dims, 0, cuda_ctx->stream() };
+                ggml_cuda_kernel_launch(
+                    lora_rank1_add_f32, launch_params,
+                    (const float *) lr_a->data,
+                    (const float *) lr_x->data,
+                    (const float *) lr_b->data,
+                    (const float *) lr_res->data,
+                    (float *) lr_dst->data,
+                    (int) lr_a->ne[0],
+                    (int) lr_b->ne[1],
+                    (int) (lr_x->nb[1] / sizeof(float)),
+                    (int) (lr_res->nb[1] / sizeof(float)),
+                    (int) (lr_dst->nb[1] / sizeof(float)),
+                    lr_scale);
+                return 3;
+            }
+        }
+
         ggml_cuda_hc_post_norm_match hc_post_m;
         if (ggml_cuda_match_hc_post_rms_norm_mul(cgraph, i, /*allow_shexp=*/ true, hc_post_m)) {
             const int outputs[2] = { hc_post_m.i_post, hc_post_m.i_mul };
