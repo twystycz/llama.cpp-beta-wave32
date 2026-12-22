@@ -632,7 +632,409 @@ static fattn_vec_case_t ggml_cuda_get_fattn_vec_case(const int64_t head_size, co
     return nullptr;
 }
 
+#ifdef GGML_USE_HIP
+// RDNA3 Wave32 GQA-shared FlashAttention vec kernel for D=128, Q8_0 K/V (4 query tokens x 4 Q-heads per block).
+// Shares each loaded K/V row across 16 (q_tok, head) pairs (8x less redundant KV reads vs fattn-vec 2x1)
+// and widens K sub-warp coalescing from 2 -> 8 threads (128 B contiguous loads). Zero VGPR spills (234 VGPR, 6 waves/SIMD).
+template <int NC_Q, int NC_G, int NTHREADS_KQ>
+__launch_bounds__(128, 1)
+static __global__ void flash_attn_ext_vec_q8_0_gqa_rdna3(
+        const float * __restrict__ Q_ptr,
+        const char  * __restrict__ K_ptr,
+        const char  * __restrict__ V_ptr,
+        const half  * __restrict__ mask_ptr,
+        const int   * __restrict__ KV_max_ptr,
+        float       * __restrict__ dst_ptr,
+        float2      * __restrict__ dst_meta_ptr,
+        const float scale,
+        const int32_t ne01, const int32_t ne02,
+        const int32_t s01,  const int32_t s02,  const int32_t s03,
+        const int32_t ne11, const int32_t ne12,
+        const int32_t s11,  const int32_t s12,  const int64_t s13,
+        const int32_t s21,  const int32_t s22,  const int64_t s23,
+        const int32_t s31,  const int64_t s33) {
+    constexpr int D = 128;
+    constexpr int NC = NC_Q * NC_G;
+    constexpr int nwarps = 4;
+    constexpr int nthreads = 128;
+    constexpr int NQ_I32 = (D / 4) / NTHREADS_KQ;
+    static_assert(D == 128 && NTHREADS_KQ == 8, "tuned for D=128, NTHREADS_KQ=8");
+
+    const int lane = threadIdx.x;
+    const int warp = threadIdx.y;
+    const int tid  = warp * WARP_SIZE + lane;
+    const int ic0  = blockIdx.x * NC_Q;
+
+    const int gqa_ratio = ne02 / ne12;
+    const int ntiles_g  = gqa_ratio / NC_G;
+    const int g_tile    = blockIdx.z % ntiles_g;
+    const int kv_rem    = blockIdx.z / ntiles_g;
+    const int kv_head   = kv_rem % ne12;
+    const int sequence  = kv_rem / ne12;
+    const int head0     = kv_head * gqa_ratio + g_tile * NC_G;
+
+    const float * Q = Q_ptr + int64_t(sequence) * s03 + int64_t(head0) * s02 + int64_t(ic0) * s01;
+    const char  * K = K_ptr + int64_t(sequence) * s13 + int64_t(kv_head) * s12;
+    const char  * V = V_ptr + int64_t(sequence) * s23 + int64_t(kv_head) * s22;
+
+    const bool implicit_causal = mask_ptr && s31 < 0;
+    const half * maskh = (mask_ptr && !implicit_causal) ? (mask_ptr + int64_t(sequence) * s33 + int64_t(ic0) * s31) : nullptr;
+    const int32_t * lim_ptr = implicit_causal ? ((const int32_t *) mask_ptr + ic0) : nullptr;
+
+    __shared__ int    Q_smem_i32[NC][D / 4];
+    __shared__ float2 Q_smem_ds[NC][D / QK8_1];
+    __shared__ half   KQ_s[NC * nthreads];
+
+    // Quantize all NC = NC_Q * NC_G query vectors to q8_1 in shared memory.
+#pragma unroll
+    for (int j0 = 0; j0 < NC; j0 += nwarps) {
+        const int j = j0 + warp;
+        if (j0 + nwarps > NC && j >= NC) {
+            break;
+        }
+        const int c = j / NC_G;
+        const int g = j % NC_G;
+        if (ic0 + c >= ne01) {
+            Q_smem_i32[j][lane] = 0;
+            if (lane < D / QK8_1) {
+                Q_smem_ds[j][lane] = make_float2(0.0f, 0.0f);
+            }
+        } else {
+            const float * Q_f = Q + int64_t(c) * s01 + int64_t(g) * s02;
+            quantize_q8_1_to_shared<float2, 32>(Q_f, scale, Q_smem_i32[j], Q_smem_ds[j]);
+        }
+    }
+    __syncthreads();
+
+    const int k_lane = lane % NTHREADS_KQ;
+    const int k_row_in_warp = lane / NTHREADS_KQ;
+    const int ib_k = k_lane / (NTHREADS_KQ / 4);
+    const int iqs0_k = (k_lane % (NTHREADS_KQ / 4)) * NQ_I32;
+
+    int   Q_i32[NC][NQ_I32];
+    float Q_d[NC];
+#pragma unroll
+    for (int j = 0; j < NC; ++j) {
+#pragma unroll
+        for (int m = 0; m < NQ_I32; ++m) {
+            Q_i32[j][m] = Q_smem_i32[j][ib_k * 8 + iqs0_k + m];
+        }
+        Q_d[j] = Q_smem_ds[j][ib_k].x;
+    }
+
+    int32_t lim_reg[NC_Q];
+#pragma unroll
+    for (int c = 0; c < NC_Q; ++c) {
+        lim_reg[c] = (implicit_causal && ic0 + c < ne01) ? lim_ptr[c] : -1;
+    }
+
+    half2 VKQ[NC][2];
+    float KQ_max[NC];
+    float KQ_sum[NC];
+#pragma unroll
+    for (int j = 0; j < NC; ++j) {
+        VKQ[j][0] = make_half2(0.0f, 0.0f);
+        VKQ[j][1] = make_half2(0.0f, 0.0f);
+        KQ_max[j] = -FLT_MAX / 2.0f;
+        KQ_sum[j] = 0.0f;
+    }
+
+    const int k_VKQ_max = KV_max_ptr ? KV_max_ptr[sequence * gridDim.x + blockIdx.x] : ne11;
+    const int ib_v  = lane / 8;
+    const int iqs_v = (lane % 8) * 4;
+
+    __syncthreads();
+
+    for (int k_VKQ_0 = blockIdx.y * nthreads; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y * nthreads) {
+        float KQ_reg[NC];
+        float KQ_max_new[NC];
+#pragma unroll
+        for (int j = 0; j < NC; ++j) {
+            KQ_max_new[j] = KQ_max[j];
+        }
+
+#pragma unroll 1
+        for (int r = 0; r < NTHREADS_KQ; ++r) {
+            const int i_KQ = warp * WARP_SIZE + k_row_in_warp * NTHREADS_KQ + r;
+            const int k_abs = k_VKQ_0 + i_KQ;
+            const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_abs) * s11);
+
+            int K_i32[NQ_I32];
+#pragma unroll
+            for (int m = 0; m < NQ_I32; ++m) {
+                ggml_cuda_memcpy_1<4, 2>(&K_i32[m], K_q8[ib_k].qs + 4 * (iqs0_k + m));
+            }
+            const float K_d = __half2float(K_q8[ib_k].d);
+
+            float mask_c[NC_Q];
+#pragma unroll
+            for (int c = 0; c < NC_Q; ++c) {
+                if (implicit_causal) {
+                    mask_c[c] = (ic0 + c < ne01 && k_abs <= lim_reg[c]) ? 0.0f : (ic0 + c < ne01 ? -INFINITY : 0.0f);
+                } else if (maskh && ic0 + c < ne01) {
+                    mask_c[c] = __half2float(maskh[int64_t(c) * s31 + k_abs]);
+                } else {
+                    mask_c[c] = 0.0f;
+                }
+            }
+
+#pragma unroll
+            for (int c = 0; c < NC_Q; ++c) {
+#pragma unroll
+                for (int g = 0; g < NC_G; ++g) {
+                    const int j = c * NC_G + g;
+                    int sumi = 0;
+#pragma unroll
+                    for (int m = 0; m < NQ_I32; ++m) {
+                        sumi = ggml_cuda_dp4a(K_i32[m], Q_i32[j][m], sumi);
+                    }
+                    float sum = K_d * Q_d[j] * float(sumi);
+                    sum = warp_reduce_sum<NTHREADS_KQ>(sum);
+                    sum += mask_c[c];
+                    KQ_max_new[j] = fmaxf(KQ_max_new[j], sum + FATTN_KQ_MAX_OFFSET);
+                    if (k_lane == r) {
+                        KQ_reg[j] = sum;
+                    }
+                }
+            }
+        }
+
+#pragma unroll
+        for (int j = 0; j < NC; ++j) {
+#pragma unroll
+            for (int offset = NTHREADS_KQ; offset < WARP_SIZE; offset <<= 1) {
+                KQ_max_new[j] = fmaxf(KQ_max_new[j], ggml_cuda_shfl_xor(KQ_max_new[j], offset, WARP_SIZE));
+            }
+            const float KQ_max_scale = expf(KQ_max[j] - KQ_max_new[j]);
+            KQ_max[j] = KQ_max_new[j];
+
+            KQ_reg[j] = expf(KQ_reg[j] - KQ_max[j]);
+            KQ_sum[j] = KQ_sum[j] * KQ_max_scale + KQ_reg[j];
+            KQ_s[j * nthreads + tid] = __float2half(KQ_reg[j]);
+
+            const half2 KQ_max_scale_h2 = make_half2(KQ_max_scale, KQ_max_scale);
+            VKQ[j][0] *= KQ_max_scale_h2;
+            VKQ[j][1] *= KQ_max_scale_h2;
+        }
+
+        ggml_cuda_syncwarp();
+
+#pragma unroll 1
+        for (int k0 = 0; k0 < WARP_SIZE; ++k0) {
+            const int k = warp * WARP_SIZE + k0;
+            const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_VKQ_0 + k) * s21);
+            int8_t qs[4];
+            ggml_cuda_memcpy_1<4, 2>(qs, V_q8[ib_v].qs + iqs_v);
+            const half2 vd = __half2half2(V_q8[ib_v].d);
+            const half2 v0 = vd * make_half2(qs[0], qs[1]);
+            const half2 v1 = vd * make_half2(qs[2], qs[3]);
+
+#pragma unroll
+            for (int j = 0; j < NC; ++j) {
+                const half2 KQ_k = __half2half2(KQ_s[j * nthreads + k]);
+                VKQ[j][0] += v0 * KQ_k;
+                VKQ[j][1] += v1 * KQ_k;
+            }
+        }
+
+        ggml_cuda_syncwarp();
+    }
+
+    __shared__ float KQ_max_s[NC][nwarps];
+    __shared__ float KQ_sum_s[NC][nwarps];
+    if (lane == 0) {
+#pragma unroll
+        for (int j = 0; j < NC; ++j) {
+            KQ_max_s[j][warp] = KQ_max[j];
+        }
+    }
+    __syncthreads();
+
+    half2 * VKQ_s2 = (half2 *) KQ_s;
+#pragma unroll
+    for (int j = 0; j < NC; ++j) {
+        const int c = j / NC_G;
+        const int g = j % NC_G;
+        if (ic0 + c >= ne01) {
+            break;
+        }
+
+        float kqmax_new = fmaxf(fmaxf(KQ_max_s[j][0], KQ_max_s[j][1]), fmaxf(KQ_max_s[j][2], KQ_max_s[j][3]));
+        const float kqmax_scale = expf(KQ_max[j] - kqmax_new);
+        const half2 kqmax_scale_h2 = make_half2(kqmax_scale, kqmax_scale);
+        VKQ[j][0] *= kqmax_scale_h2;
+        VKQ[j][1] *= kqmax_scale_h2;
+
+        VKQ_s2[warp * (D / 2) + lane * 2 + 0] = VKQ[j][0];
+        VKQ_s2[warp * (D / 2) + lane * 2 + 1] = VKQ[j][1];
+
+        const float kqsum_w = warp_reduce_sum<WARP_SIZE, true>(KQ_sum[j] * kqmax_scale);
+        if (lane == 0) {
+            KQ_sum_s[j][warp] = kqsum_w;
+        }
+        __syncthreads();
+
+        const float kqsum_total = KQ_sum_s[j][0] + KQ_sum_s[j][1] + KQ_sum_s[j][2] + KQ_sum_s[j][3];
+        const half * VKQ_sh = (const half *) KQ_s;
+        float dst_val = float(VKQ_sh[0 * D + tid]) + float(VKQ_sh[1 * D + tid])
+                      + float(VKQ_sh[2 * D + tid]) + float(VKQ_sh[3 * D + tid]);
+        if (gridDim.y == 1) {
+            dst_val = fattn_normalize(dst_val, kqsum_total);
+        }
+        const int64_t row_idx = ((int64_t(sequence) * ne01 + ic0 + c) * ne02 + head0 + g);
+        dst_ptr[(row_idx * gridDim.y + blockIdx.y) * D + tid] = dst_val;
+        if (gridDim.y > 1 && tid == 0) {
+            dst_meta_ptr[row_idx * gridDim.y + blockIdx.y] = make_float2(kqmax_new, kqsum_total);
+        }
+        if (j < NC - 1) {
+            __syncthreads();
+        }
+    }
+}
+
+template <int NC_Q, int NC_G, int NTHREADS_KQ>
+static void launch_flash_attn_ext_vec_q8_0_gqa_rdna3(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int pb_override) {
+    const ggml_tensor * Q    = dst->src[0];
+    const ggml_tensor * K    = dst->src[1];
+    const ggml_tensor * V    = dst->src[2];
+    const ggml_tensor * mask = dst->src[3];
+
+    const bool implicit_causal = mask && mask->type == GGML_TYPE_I32 && mask->ne[0] == 1;
+    const int ntiles_x   = (Q->ne[1] + NC_Q - 1) / NC_Q;
+    const int gqa_ratio  = Q->ne[2] / K->ne[2];
+    const int ntiles_g   = gqa_ratio / NC_G;
+    const int ntiles_dst = ntiles_x * ntiles_g * K->ne[2] * Q->ne[3];
+    const int n_kv       = K->ne[1];
+    const int ntiles_KV  = n_kv / 128;
+
+    cudaStream_t main_stream = ctx.stream();
+    ggml_cuda_pool & pool = ctx.pool();
+
+    ggml_cuda_pool_alloc<int>    KV_max(pool);
+    ggml_cuda_pool_alloc<float>  dst_tmp(pool);
+    ggml_cuda_pool_alloc<float2> dst_tmp_meta(pool);
+
+    if (implicit_causal && n_kv % FATTN_KQ_STRIDE == 0) {
+        const dim3 blocks_num_KV_max(ntiles_x, Q->ne[3], 1);
+        const dim3 block_dim_KV_max(WARP_SIZE, 1, 1);
+        KV_max.alloc(blocks_num_KV_max.x * blocks_num_KV_max.y);
+        ggml_cuda_kernel_launch(flash_attn_implicit_causal_to_KV_max<NC_Q>,
+            ggml_cuda_kernel_launch_params(blocks_num_KV_max, block_dim_KV_max, 0, main_stream),
+            (const int32_t *) mask->data, KV_max.ptr, (int) Q->ne[1], n_kv);
+        CUDA_CHECK(cudaGetLastError());
+    }
+
+    const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
+    // Target 1 exact full wave at 6 waves/SIMD (3 blocks/CU for 234-VGPR kernel -> 288 blocks on 96 CUs).
+    const int target_blocks = nsm * 3;
+    int parallel_blocks = pb_override > 0 ? pb_override : std::max(1, (target_blocks + ntiles_dst - 1) / std::max(1, ntiles_dst));
+    parallel_blocks = std::min(parallel_blocks, ntiles_KV);
+    if (parallel_blocks < 1) {
+        parallel_blocks = 1;
+    }
+
+    if (parallel_blocks > 1) {
+        dst_tmp.alloc(parallel_blocks * ggml_nelements(dst));
+        dst_tmp_meta.alloc(parallel_blocks * ggml_nrows(dst));
+    }
+
+    float scale = 1.0f;
+    memcpy(&scale, (const float *) dst->op_params + 0, sizeof(float));
+
+    const dim3 blocks_num(ntiles_x, parallel_blocks, ntiles_g * K->ne[2] * Q->ne[3]);
+    const dim3 block_dim(WARP_SIZE, 4, 1);
+    ggml_cuda_kernel_launch(flash_attn_ext_vec_q8_0_gqa_rdna3<NC_Q, NC_G, NTHREADS_KQ>,
+        ggml_cuda_kernel_launch_params(blocks_num, block_dim, 0, main_stream),
+        (const float *) Q->data,
+        (const char *) K->data,
+        (const char *) V->data,
+        mask ? (const half *) mask->data : nullptr,
+        KV_max.ptr,
+        parallel_blocks > 1 ? dst_tmp.ptr : (float *) dst->data,
+        dst_tmp_meta.ptr,
+        scale,
+        (int32_t) Q->ne[1], (int32_t) Q->ne[2],
+        int32_t(Q->nb[1] / sizeof(float)), int32_t(Q->nb[2] / sizeof(float)), int32_t(Q->nb[3] / sizeof(float)),
+        (int32_t) K->ne[1], (int32_t) K->ne[2],
+        int32_t(K->nb[1]), int32_t(K->nb[2]), int64_t(K->nb[3]),
+        int32_t(V->nb[1]), int32_t(V->nb[2]), int64_t(V->nb[3]),
+        mask ? (implicit_causal ? -1 : int32_t(mask->nb[1] / sizeof(half))) : 0,
+        mask ? (implicit_causal ?  0 : int64_t(mask->nb[3] / sizeof(half))) : 0
+    );
+    CUDA_CHECK(cudaGetLastError());
+
+    if (parallel_blocks > 1) {
+        const dim3 block_dim_combine(128, 1, 1);
+        const dim3 blocks_num_combine(Q->ne[1], Q->ne[2], Q->ne[3]);
+        const size_t nbytes_shared_combine = parallel_blocks * sizeof(float2);
+        ggml_cuda_kernel_launch(flash_attn_combine_results<128>,
+            ggml_cuda_kernel_launch_params(blocks_num_combine, block_dim_combine, nbytes_shared_combine, main_stream),
+            dst_tmp.ptr, dst_tmp_meta.ptr, (float *) dst->data, parallel_blocks);
+        CUDA_CHECK(cudaGetLastError());
+    }
+}
+
+static bool ggml_cuda_flash_attn_ext_vec_try_q8_0_gqa_rdna3(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    static const bool disabled = [] {
+        const char * env = getenv("GGML_HIP_NO_FATTN_GQA_Q8");
+        return env != nullptr && std::atoi(env) != 0;
+    }();
+    static const int pb_override = [] {
+        const char * env = getenv("GGML_HIP_FATTN_GQA_PB");
+        return env != nullptr ? std::atoi(env) : 0;
+    }();
+    if (disabled) {
+        return false;
+    }
+    const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
+    if (!GGML_CUDA_CC_IS_RDNA3(cc)) {
+        return false;
+    }
+    const ggml_tensor * Q    = dst->src[0];
+    const ggml_tensor * K    = dst->src[1];
+    const ggml_tensor * V    = dst->src[2];
+    const ggml_tensor * mask = dst->src[3];
+    if (Q->ne[0] != 128 || V->ne[0] != 128 || K->type != GGML_TYPE_Q8_0 || V->type != GGML_TYPE_Q8_0) {
+        return false;
+    }
+    if (Q->type != GGML_TYPE_F32 || Q->nb[0] != sizeof(float) || Q->ne[1] < 5) {
+        return false;
+    }
+    if (dst->src[4] || dst->src[5] || ggml_flash_attn_ext_bias_is_indexed(dst)) {
+        return false;
+    }
+    float max_bias = 0.0f, logit_softcap = 0.0f;
+    memcpy(&max_bias,      (const float *) dst->op_params + 1, sizeof(float));
+    memcpy(&logit_softcap, (const float *) dst->op_params + 2, sizeof(float));
+    if (max_bias != 0.0f || logit_softcap != 0.0f) {
+        return false;
+    }
+    // Use GQA-shared <4,4,8> kernel only for long KV caches (K->ne[1] >= 16384) where 8x lower KV reads
+    // beat fattn-vec (2x1)'s higher wave occupancy; SWA-2048 layers and short contexts stay on fattn-vec.
+    if (K->ne[1] < 16384 || K->ne[1] % 128 != 0) {
+        return false;
+    }
+    if (mask && !(mask->type == GGML_TYPE_F16 || (mask->type == GGML_TYPE_I32 && mask->ne[0] == 1))) {
+        return false;
+    }
+    if (mask && mask->ne[2] != 1) {
+        return false;
+    }
+    const int gqa_ratio = Q->ne[2] / K->ne[2];
+    if (Q->ne[2] % K->ne[2] != 0 || gqa_ratio % 4 != 0) {
+        return false;
+    }
+    launch_flash_attn_ext_vec_q8_0_gqa_rdna3<4, 4, 8>(ctx, dst, pb_override);
+    return true;
+}
+#endif // GGML_USE_HIP
+
 static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+#ifdef GGML_USE_HIP
+    if (ggml_cuda_flash_attn_ext_vec_try_q8_0_gqa_rdna3(ctx, dst)) {
+        return;
+    }
+#endif
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
