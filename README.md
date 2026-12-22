@@ -2,7 +2,7 @@
 
 ![llama.cpp beta-wave32](docs/assets/banner-wave32.svg)
 
-[![Beta Release](https://img.shields.io/badge/release-v0.5--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.5-beta-wave32)
+[![Beta Release](https://img.shields.io/badge/release-v0.6--beta--wave32-ef4444?style=flat-square)](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.6-beta-wave32)
 [![Target GPU](https://img.shields.io/badge/AMD_RDNA_3-gfx1100_Wave32-f97316?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![ROCm](https://img.shields.io/badge/ROCm-6.4_HIP-0f172a?style=flat-square)](RELEASE_NOTES_BETA_WAVE32.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](LICENSE)
@@ -13,73 +13,76 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 ---
 
-## Baseline vs `v0.5-beta-wave32`
+## Baseline vs `v0.6-beta-wave32`
 
-![Baseline vs v0.5-beta-wave32 Benchmarks on RX 7900 XTX](docs/assets/benchmarks-wave32.svg)
+![Baseline vs v0.6-beta-wave32 Benchmarks on RX 7900 XTX](docs/assets/benchmarks-wave32.svg)
 
 ### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `q8_0/q8_0` KV)
 
-| Workload | Stock `llama.cpp` (`756aea7`) | `v0.5-beta-wave32` (`b0dc427`) | Speedup |
+| Workload | Stock `llama.cpp` (`756aea7`) | `v0.6-beta-wave32` (`40e6106`) | Speedup |
 | :--- | ---: | ---: | ---: |
-| **Prefill `pp2048` (`d=0`, `-lm dio -ub 2048`)** | `2,356.9 tok/s` | **`4,583.9 ± 56.2 tok/s`** | **`+94.5%`** |
-| **Prefill `pp2048` (`64K`, `-lm dio -ub 2048`)** | `1,034.7 tok/s` | **`3,580.3 ± 43.8 tok/s`** | **`+246.0%`** |
-| **Raw Decode `tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`153.0 ± 0.8 tok/s`** | **`+34.7%`** |
-| **Long-Context Decode (`64K / 128K`)** | — | **`116.7 / 109.3 tok/s`** | — |
-| **Speculative `draft-mtp` (`n_max=1`, `-n 750`)** | `142.5 tok/s`* (`-n 300`) | **`194.2 tok/s`** | **`+36.3%`** |
-| **Speculative `draft-mtp` Peak (`n_max=1`, `-n 300`)** | `142.5 tok/s` (`-n 300`) | **`207.2 tok/s`** | **`+45.4%`** |
-
-*\*Peak `-n 300` run on `v0.5` (`b0dc427`): `207.2 tok/s` (`spsc-short`), `204.7 tok/s` (`vec-dot`), `200.3 tok/s` (`quicksort`). Standardized longer `-n 750` runs land around `~194.2 tok/s`.*
+| **Prefill `pp2048` (`d=0`, `-lm dio -ub 2048`)** | `2,356.9 tok/s` | **`4,543.0 ± 46.5 tok/s`** | **`+92.8%`** |
+| **Prefill `pp2048` (`64K`, `-lm dio -ub 2048`)** | `1,034.7 tok/s` | **`3,550.0 ± 29.7 tok/s`** | **`+243.1%`** |
+| **Raw Decode `tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`147.0 ± 0.6 tok/s`** (`-lm dio`: `147.4`) | **`+29.4%`** |
+| **Long-Context Decode (`64K`, `-lm dio`)** | — | **`113.3 ± 1.1 tok/s`** | — |
+| **Speculative `draft-mtp` (`n_max=1`, `-n 300`)** | `142.5 tok/s` (`-n 300`) | **`207.2 tok/s`** (`v0.5` peak; `v0.6` SPSC: `174.6`) | **`+45.4%`** |
 
 ### Muse Glimmer 1.5 (`30B UD-Q4_K_XL`, `q8_0/q8_0` KV)
 
-*Stock `756aea7` predates Muse Glimmer 1.5, so this compares `v0.5` against our earliest unoptimized build (`78ef025`).*
+*Stock `756aea7` predates Muse Glimmer 1.5, so Muse compares `v0.6` against our earliest unoptimized build (`78ef025`) and compares DFlash-2 against raw `v0.6` decode (`51.4 tok/s`).*
 
-| Workload | Pre-`v0.3` Base (`78ef025`) | `v0.5-beta-wave32` (`b0dc427`) | Gain |
+| Workload | Pre-`v0.3` Base (`78ef025`) | `v0.6-beta-wave32` (`40e6106`) | Gain |
 | :--- | ---: | ---: | ---: |
-| **Raw Decode `tg128` (`-lm dio`)** | `42.72 ± 0.05 tok/s` | **`52.40 ± 0.07 tok/s`** | **`+22.7%`** |
-| **Verify Batch `pp8` (`M=8`)** | `297.68 ± 4.81 tok/s` | **`341.96 ± 16.80 tok/s`** | **`+14.9%`** |
-| **Verify Batch `pp16` (`M=16`)** | — | **`575.55 ± 5.63 tok/s`** | — |
-| **Prefill `pp512 / pp2048` (dense `Q4_K`)** | `1,113.85 ± 3.59 tok/s` | **`1,131.7 / 1,129.2 tok/s`** | **`+1.4%`** |
-| **DFlash-2 Code + LoRA `:1.1`** (`8K / 512K`, `n_max=7`) | `52.4 tok/s` (raw) | **`139.1 / 139.0 tok/s`** (`-v`: `137.9`, `32.42 ms/cycle`, `4.48 tok/cycle`) | **`+165.5%` vs raw** |
-| **DFlash-2 Prose** (`8K / 512K`, `n_max=7`) | `52.4 tok/s` (raw) | **`90.9 / 91.6 tok/s`** (`-v`: `91.5`, `30.61 ms/cycle`, `2.81 tok/cycle`) | **`+74.8%` vs raw** |
-| **DFlash-2 Peak Burst** (`640K`, `1.9K` `-n 64`) | `52.4 tok/s` (raw) | **`193.2 tok/s`** (`-n 512`: `95.0–106.7`) | **`+268.7%` vs raw** |
+| **Raw Decode `tg128` (`-lm dio`)** | `42.72 ± 0.05 tok/s` | **`51.37 ± 0.04 tok/s`** | **`+20.2%`** |
+| **Single + LoRA `:1.1` (`8K`, `-n 128`)** | `46.6 tok/s` (`v0.5`) | **`48.1 tok/s`** | **`+3.2%`** |
+| **Verify Batch `pp8` (`M=8`)** | `297.68 ± 4.81 tok/s` | **`324.34 ± 39.24 tok/s`** | **`+8.9%`** |
+| **Verify Batch `pp16` (`M=16`)** | — | **`559.40 ± 3.91 tok/s`** | — |
+| **Prefill `pp512 / pp2048` (`-ub 512`)** | `1,113.85 ± 3.59 tok/s` | **`1,156.1 / 1,114.1 tok/s`** | **`+0.0%`** |
+| **Filled `64K` Prefill (`pp2048`, `-ub 2048`)** | `627.3 tok/s` (`-ub 512`) | **`1,038.0 tok/s`** | **`+65.5%`** |
+| **DFlash-2 Code + LoRA `:1.1`** (`quicksort`, `-n 512`) | `51.4 tok/s` (raw) | **`116.9 tok/s`** (`-v`: `116.6`, `31.76 ms/cycle`, `3.71 tok/cycle`) | **`+127.4%` vs raw** |
+| **DFlash-2 Prose + LoRA `:1.1`** (`Infinity Cache`, `-n 512`) | `51.4 tok/s` (raw) | **`86.8 tok/s`** (`-v`: `86.7`, `31.70 ms/cycle`, `2.75 tok/cycle`) | **`+68.9%` vs raw** |
+| **DFlash-2 Prose -LoRA** (`Infinity Cache`, `-n 512`) | `51.4 tok/s` (raw) | **`82.0 tok/s`** (`-v`: `81.7`, `31.43 ms/cycle`, `2.57 tok/cycle`) | **`+59.5%` vs raw** |
+| **DFlash-2 Peak Burst** (`256K -ub 2048`, `1.9K` `-n 64`) | `51.4 tok/s` (raw) | **`195.0 tok/s`** (`917.8 tok/s` prefill) | **`+279.4%` vs raw** |
+
+*Only **`0.27 ms/cycle`** separates `+LoRA :1.1` (`31.70 ms/cycle`) from `-LoRA` (`31.43 ms/cycle`) on DFlash-2 in `v0.6`.*
 
 ---
 
-## Long-Context Memory (`v0.4` → `v0.5`)
+## Long-Context Memory (`v0.4` → `v0.6`)
 
-![Muse Glimmer 1.5 Compute VRAM Reduction in v0.5-beta-wave32](docs/assets/memory-wave32.svg)
+![Muse Glimmer 1.5 Compute VRAM Reduction in v0.6-beta-wave32](docs/assets/memory-wave32.svg)
 
 ### Real-World Desktop-VRAM Context Limits (`q8_0/q8_0` KV, 24 GB RX 7900 XTX)
 
-*Validated with a real `1,887`-token prefill (`-n 64` burst) and live Windows 11 WDDM Dedicated/Shared VRAM sampling (`~1.2–1.3 GiB` desktop baseline, zero spill). On `-n 512` sustained output, the same `1.9K` prompt averages `95.0 tok/s` (`+LoRA`) / `106.7 tok/s` (`-LoRA`).*
+*Validated with a real `1,887`-token prefill (`-n 64` burst) and live Windows 11 WDDM Dedicated/Shared VRAM sampling (`~1.2–1.3 GiB` desktop baseline).*
 
-| Mode | Context `-c` | `ROCm0` Compute (`v0.4 → v0.5`) | Real `1.9K` Prefill | Gen (`-n 64` burst) | Status |
+| Mode | Context `-c` | `ROCm0` Compute | Real `1.9K` Prefill | Gen (`-n 64` burst) | Status |
 | :--- | ---: | ---: | ---: | ---: | :--- |
-| **Muse + DFlash-2 + LoRA** | **`384K`** (`-ub 512`) | `~1,496 → 465.4 MiB` | **`986.5 tok/s`** | **`191.2 tok/s`** | Zero spill (`4,702 MiB` free) |
-| **Muse + DFlash-2 + LoRA** | **`512K`** (`-ub 512`) | `~1,678 → 465.4 MiB` | **`989.1 tok/s`** | **`191.9 tok/s`** | Zero spill (`3,818 MiB` free) |
-| **Muse + DFlash-2 + LoRA** | **`640K`** (`-ub 512`) | `~1,806 → 465.4 MiB` | **`970.8 tok/s`** | **`193.2 tok/s`** | Zero spill (`2,934 MiB` free) |
-| **Muse single + LoRA** | **`768K`** (`-ub 512`) | `1,350.5 → 172.3 MiB` | **`1,028.8 tok/s`** | **`45.8 tok/s`** | Zero spill (`4,478 MiB` free) |
-| **Muse single + LoRA** | **`1,048,576` (1M)** | `2,118.5 → 172.3 MiB` | **`1,015.8 tok/s`** | **`45.7 tok/s`** | Zero spill (`2,710 MiB` free) |
-| **Muse single + LoRA** | **`512K`** (`-ub 2048`) | `2,848.1 → 692.9 MiB` | **`1,066.0 tok/s`** | **`45.7 tok/s`** | Zero spill (`5,645 MiB` free) |
+| **Muse + DFlash-2 + LoRA** | **`256K`** (`-ub 2048`) | `1,861.1 → 952.9 MiB` (`-48.8%`) | **`917.8 tok/s`** | **`195.0 tok/s`** | Clean (`peakShr 1,665 MiB`) |
+| **Muse + DFlash-2 + LoRA** | **`384K`** (`-ub 2048`) | `1,861.1 → 952.9 MiB` (`-48.8%`) | **`906.6 tok/s`** | **`194.7 tok/s`** | Clean (`peakShr 1,677 MiB`) |
+| **Muse + DFlash-2 + LoRA** | **`512K`** (`-ub 512`) | **`465.4 MiB`** (`v0.5+`) | **`989.1 tok/s`** | **`191.9 tok/s`** | Zero spill (`3,818 MiB` free) |
+| **Muse + DFlash-2 + LoRA** | **`640K`** (`-ub 512`) | **`465.4 MiB`** (`v0.5+`) | **`970.8 tok/s`** | **`193.2 tok/s`** | Zero spill (`2,934 MiB` free) |
+| **Muse single + LoRA** | **`768K`** (`-ub 2048`) | **`692.9 MiB`** (`v0.5+`) | **`997.5 tok/s`** | **`46.6 tok/s`** | Clean (`peakShr 1,428 MiB`) |
+| **Muse single + LoRA** | **`1,048,576` (1M)** (`-ub 512`) | **`172.3 MiB`** (`v0.5+`) | **`1,015.8 tok/s`** | **`46.7 tok/s`** | Zero spill (`2,710 MiB` free) |
 
 ---
 
 ## Release Progression
 
-![Qwen4-35B-A3B Speed Progression Stock to v0.5](docs/assets/progression-qwen4-wave32.svg)
+![Qwen4-35B-A3B Speed Progression Stock to v0.6](docs/assets/progression-qwen4-wave32.svg)
 
-![Muse Glimmer 1.5 Speed Progression Base to v0.5](docs/assets/progression-muse-wave32.svg)
+![Muse Glimmer 1.5 Speed Progression Base to v0.6](docs/assets/progression-muse-wave32.svg)
 
 | Release | Code Commit | Headline Wins |
 | :--- | :--- | :--- |
-| **`v0.5`** | `b0dc427` | **`1M` Muse compute VRAM `-91.9%`** (`2,118.5 → 171.5 MiB`), zero-spill **`640K` DFlash-2+LoRA** (`970.8 / 193.2 t/s`) & **`1M` single** (`1,015.8 t/s`), Qwen4 `tg128` **`153.0 t/s`** (`128K`: **`+10.1%`**). |
-| **`v0.4`** | `93e71ce` | Muse `tg128` **`+4.0%`**, `pp8` **`+4.7%`**, `pp16` **`+8.9%`**, DFlash-2 **`-3.1%` / `-3.9%` `ms/cycle`** (4-out `Q+K+V+gate`, `FWHT<128>` fusion, warp stagger, large `lm_head` NT). |
-| **`v0.3.1`** | `5e88d8b` | Qwen4 `draft-mtp n_max=1` **`+9.1%`** (`179.8 → 196.1 tok/s`) & Muse `pp2048` **`+4.3%`** (`1,095 → 1,143 tok/s`) via `Q5_K min_ncols=3` and `J=128` MMQ. |
-| **`v0.3`** | `b3ecb5e` | Muse Glimmer 1.5 + DFlash-2 support, `Q4_K` `mmvq`/`mmq-few` tuning, fused dense `SwiGLU` (`0` spills), `BF16 vec128_rdna3` (`+35.8%`). |
-| **`v0.2`** | `3ad5fed` | Qwen4 `pp2048` **`+93.1%`**, `128K` `pp2048` **`+386.2%`**, `tg128` **`+30.6%`** (GDN WMMA unroll fix, `Q3_K` MMQ GLU fusion, 1-CTA `HC_POST`, `float4` MoE reduce). |
+| **`v0.6`** | `40e6106` | **Fused rank-1 `F32` LoRA** (`416 → 104` launches, `+3.2%` single+LoRA, `-3.9%`–`-4.5%` DFlash-2 `ms/cycle`), **DFlash-2 reserve cap** (`1,861.1 → 952.9 MiB`, `384K -ub 2048`: `202.4/125.5 → 906.6/194.7 tok/s`), **fused `dflash2_conv` `vec4`** (`20 → 1` nodes each, `-0.22` to `-0.33 ms/cycle`). |
+| **`v0.5`** | `b0dc427` | **`1M` Muse compute VRAM `-91.9%`** (`2,118.5 → 171.5 MiB`), zero-spill **`640K` DFlash-2+LoRA** & **`1M` single**, Qwen4 `tg128` `153.0 tok/s` (`128K`: `+10.1%`). |
+| **`v0.4`** | `93e71ce` | Muse `tg128` `+4.0%`, `pp8` `+4.7%`, `pp16` `+8.9%`, DFlash-2 `-3.1%` / `-3.9%` `ms/cycle` (4-out `Q+K+V+gate`, `FWHT<128>` fusion, warp stagger, large `lm_head` NT). |
+| **`v0.3.1`** | `5e88d8b` | Qwen4 `draft-mtp n_max=1` `+9.1%` (`179.8 → 196.1 tok/s`) & Muse `pp2048` `+4.3%` (`1,095 → 1,143 tok/s`). |
+| **`v0.3`** | `b3ecb5e` | Muse Glimmer 1.5 + DFlash-2 support, `Q4_K` `mmvq`/`mmq-few` tuning, fused dense `SwiGLU` (`0` spills), `BF16 vec128_rdna3`. |
+| **`v0.2`** | `3ad5fed` | Qwen4 `pp2048` `+93.1%`, `128K` `pp2048` `+386.2%`, `tg128` `+30.6%` (GDN WMMA unroll fix, `Q3_K` MMQ GLU fusion, 1-CTA `HC_POST`, `float4` MoE reduce). |
 
-Full per-commit details, `tok/cycle` metrics, and WDDM VRAM logs are in [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md).
+Full per-commit details, `ms/cycle` / `tok/cycle` logs, and WDDM VRAM notes are in [RELEASE_NOTES_BETA_WAVE32.md](RELEASE_NOTES_BETA_WAVE32.md).
 
 ---
 
@@ -91,7 +94,7 @@ Full per-commit details, `tok/cycle` metrics, and WDDM VRAM logs are in [RELEASE
 
 </div>
 
-*Unedited Windows Terminal capture from `v0.5-beta-wave32` (`b0dc427`): `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`204.1 tok/s`** (`draft-mtp n_max=1`, `-n 300`, short SPSC prompt), followed by `llama-bench` at **`4,621.7 tok/s` `pp2048`** and **`151.6 tok/s` `tg128`** (`-lm dio`).*
+*Unedited Windows Terminal capture (`v0.5` `b0dc427`): `Qwen4-35B-A3B-Heretic` (`Q3_K_M`) + `mtp-Qwen4-35B-A3B-Heretic-Q4_K_M` at **`204.1 tok/s`** (`draft-mtp n_max=1`, `-n 300`, short SPSC prompt), followed by `llama-bench` at **`4,621.7 tok/s` `pp2048`** and **`151.6 tok/s` `tg128`** (`-lm dio`).*
 
 ---
 
@@ -101,18 +104,18 @@ Full per-commit details, `tok/cycle` metrics, and WDDM VRAM logs are in [RELEASE
 
 | Area | Files | What Changed |
 | :--- | :--- | :--- |
-| **Long-Context Memory (`v0.5`)** | [fattn.cu](ggml/src/ggml-cuda/fattn.cu), [fattn-common.cuh](ggml/src/ggml-cuda/fattn-common.cuh), [fattn-mma-f16.cuh](ggml/src/ggml-cuda/fattn-mma-f16.cuh), [llama-kv-cache.cpp](src/llama-kv-cache.cpp), [llama-graph.cpp](src/llama-graph.cpp), [llama-context.cpp](src/llama-context.cpp) | Auto compute-buffer sharing for DFlash-2 (`-583 MiB`), `I32 [1, n_tokens]` implicit causal FlashAttention mask (`-512` to `-4,096 MiB` GPU+Host), `64 MiB` chunked `f16` K/V dequant cap, and `gqa_opt_applies` fix keeping RDNA 3 `MMA_F16` active. |
+| **Fused LoRA & DFlash-2 Conv (`v0.6`)** | [fusion.cu](ggml/src/ggml-cuda/fusion.cu), [dflash2.cpp](src/models/dflash2.cpp), [llama-context.cpp](src/llama-context.cpp) | `lora_rank1_add_f32` (`float4`, `416 → 104` launches/tok), `dflash2_conv_f32_vec4` (`20 → 1` nodes × 20 calls/cycle), and `ctx_dft` `sched_reserve()` capped at `block_size × n_seq_max` (`-908.1 MiB` at `-ub 2048`). |
+| **Long-Context Memory (`v0.5`)** | [fattn.cu](ggml/src/ggml-cuda/fattn.cu), [fattn-common.cuh](ggml/src/ggml-cuda/fattn-common.cuh), [fattn-mma-f16.cuh](ggml/src/ggml-cuda/fattn-mma-f16.cuh), [llama-kv-cache.cpp](src/llama-kv-cache.cpp), [llama-graph.cpp](src/llama-graph.cpp) | Auto compute-buffer sharing for DFlash-2 (`-583 MiB`), `I32 [1, n_tokens]` implicit causal FlashAttention mask, `65536`-row default chunked `f16` K/V dequant cap, and `gqa_opt_applies` fix. |
 | **Prefill (MMQ / GDN / HC)** | [mmq.cu](ggml/src/ggml-cuda/mmq.cu), [mmq-config-rdna3.cuh](ggml/src/ggml-cuda/mmq-config-rdna3.cuh), [gated_delta_net.cu](ggml/src/ggml-cuda/gated_delta_net.cu), [dsv4-hc.cu](ggml/src/ggml-cuda/dsv4-hc.cu) | `Q4_K`/`Q5_K` `J=128` tiles, `Q3_K` `gate+up+GLU` fusion, GDN WMMA unroll fix, 1-CTA `HC_POST` for prefill, `BF16` WMMA cublas. |
-| **Decode (`mmvq` / `rope` / `set-rows`)** | [mmvq.cu](ggml/src/ggml-cuda/mmvq.cu), [rope.cu](ggml/src/ggml-cuda/rope.cu), [fusion.cu](ggml/src/ggml-cuda/fusion.cu), [vecdotq.cuh](ggml/src/ggml-cuda/vecdotq.cuh), [set-rows.cu](ggml/src/ggml-cuda/set-rows.cu) | 4-out shared-`q8_1` `Q+K+V+gate`, fused `FWHT<128>` in `RMS_NORM+MUL+ROPE`, `NT=1` for large `lm_head`, `BF16 vec128_rdna3`, `float4` MoE reduce. |
-| **Speculative (`mmq-few` / MTP)** | [mmq-few.cu](ggml/src/ggml-cuda/mmq-few.cu), [argmax.cu](ggml/src/ggml-cuda/argmax.cu), [common/speculative.cpp](common/speculative.cpp), [tools/server/server-context.cpp](tools/server/server-context.cpp) | Balanced `has_gate` warp stagger, sequential fused `Q4_K` `SwiGLU` (`0` spills), `Q5_K min_ncols=3`, GPU `argmax` fast-path. |
+| **Decode & Verify (`mmvq` / `mmq-few`)** | [mmvq.cu](ggml/src/ggml-cuda/mmvq.cu), [rope.cu](ggml/src/ggml-cuda/rope.cu), [mmq-few.cu](ggml/src/ggml-cuda/mmq-few.cu), [argmax.cu](ggml/src/ggml-cuda/argmax.cu) | 4-out shared-`q8_1` `Q+K+V+gate`, fused `FWHT<128>`, `lm_head` NT loads, `BF16 vec128_rdna3`, sequential fused dense `Q4_K` `SwiGLU`, GPU `argmax` fast-path. |
 
 ---
 
 ## Quick Start (RX 7900 XTX · Windows HIP)
 
 ### Prebuilt Binaries
-Download **`llama-beta-wave32-v0.5-win-gfx1100.zip`** (`31.67 MiB`) from the [v0.5-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.5-beta-wave32).
-- **SHA-256:** `0F4A580CD1F7D9843FB1F75C60A9BAFD521C2BEAD67E5B4978FDD2031ABFDBAC`
+Download **`llama-beta-wave32-v0.6-win-gfx1100.zip`** (`31.68 MiB`) from the [v0.6-beta-wave32 pre-release](https://github.com/twystycz/llama.cpp-beta-wave32/releases/tag/v0.6-beta-wave32).
+- **SHA-256:** `58D43E03F9496AE734EA55C270BBDB35D4B9BB96105E6BDEF053C7F0ADCC1FAA`
 - Requires **AMD HIP SDK 6.4** runtime DLLs (`amdhip64_6.dll`, `hipblas.dll`) on `PATH`.
 - `ggml-cpu.dll` uses `-march=native` (AVX2); `ggml-hip.dll` targets `gfx1100` only.
 
@@ -140,7 +143,7 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
   -p "Explain RDNA 3 Wave32 scheduling:"
 ```
 
-**Muse Glimmer 1.5 (`512K` · `DFlash-2` + `--lora-scaled` on Windows)**
+**Muse Glimmer 1.5 (`512K -ub 512` safe default; or `256K`/`384K -ub 2048` fast prefill)**
 ```powershell
 .\llama-server.exe `
   -m <Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf> `
@@ -154,11 +157,10 @@ cmake --build build-gfx1100 --target llama-cli llama-bench llama-server -j 16
 
 ### Key Flags & Environment Toggles
 - **`--prio 2 --poll 100`:** Always enable on Windows to avoid scheduler/DPM decode drops.
-- **`-b 2048 -ub 2048 -t 16` (`-tb 16` for `llama-cli`):** Required with `per_layer_token_embd=CPU` to keep Qwen4 `pp2048` at `~4,584 tok/s` (`~3,580 tok/s` at `64K` with `-lm dio`).
+- **`-b 2048 -ub 2048 -t 16` (`-tb 16` for `llama-cli`):** Required with `per_layer_token_embd=CPU` to keep Qwen4 `pp2048` at `~4,543 tok/s` (`~3,550 tok/s` at `64K` with `-lm dio`).
 - **`-ctkd f16 -ctvd f16` for `draft-mtp`:** `q4_0` draft KV produces NaN probabilities on HIP.
 - **Windows `--lora-scaled`:** Omit the drive letter (`\path\to\adapter.gguf:1.1`) so `C:` does not collide with `:SCALE`.
-- **Automatic in `v0.5`:** Compute buffer sharing is now auto-enabled for DFlash/DFlash-2 (`LLAMA_SHARE_COMPUTE_BUFFERS=0` disables; stays opt-in for Qwen4 `draft-mtp`).
-- **Diagnostics / override toggles:** `GGML_HIP_NO_IMPLICIT_CAUSAL=1` (fall back to dense `f16` `kq_mask`), `GGML_HIP_F16_KV_CHUNK=N` (override `65536`-row `f16` K/V dequant cap; `0` disables), and `LLAMA_ATTN_ROT_DISABLE=1` (opt-in Hadamard KV skip).
-- **Tests (all 15 `test-backend-ops` runs OK on `ROCm0`):** `MUL_MAT` (`q3_K` `55/55`, `q4_K` `147/147`, `q5_K` `92/92`, `bf16` `241/241`), `MUL_MAT_FUSION` (`1955/1955`), `MUL_MAT_ID` (`1518/1518`), `ROPE` (`714/714`), `RMS_NORM` (`121/121`), `SET_ROWS` (`212/212`), `ARGMAX` (`10/10`), `GATED_DELTA_NET` (`94/94`), `DSV4_HC_PRE` (`18/18`), `DSV4_HC_POST` (`23/23`), `FLASH_ATTN_EXT` (`q8_0/q8_0` `378/378`, `f16/f16 d=128` `853/853`). `test-qwen4-hip-kernels` passes all fused kernel checks (`2.2e-8`–`3.6e-6`) and QSA sparse FAttn (`2.9e-5`–`1.0e-4`) with the known pre-existing multi-slot hipGraph bucket diff (`7.94e-3`).
+- **Kill switches / overrides:** `GGML_HIP_NO_LORA_FUSE=1`, `GGML_HIP_NO_DFLASH2_CONV_FUSE=1`, `GGML_HIP_F16_KV_CHUNK=N` (default `65536`; `0` disables), `GGML_HIP_NO_IMPLICIT_CAUSAL=1`, `LLAMA_SHARE_COMPUTE_BUFFERS=0`, `LLAMA_ATTN_ROT_DISABLE=1`.
+- **Tests (`40e6106` on `ROCm0`):** `test-backend-ops` passed `MUL_MAT q4_K`, `MUL_MAT_FUSION`, `FLASH_ATTN_EXT q8_0/q8_0`, and `FLASH_ATTN_EXT f16/f16` (all `rc=0`; `q4_0` KV remains known NaN on HIP). `test-qwen4-hip-kernels` passed all 14 fused checks (`5.17e-8`–`3.58e-6`) with the known pre-existing multi-slot hipGraph bucket diff (`7.94e-3`).
 
 Upstream docs: [docs/build.md](docs/build.md) · [tools/server/README.md](tools/server/README.md) · [LICENSE](LICENSE)
