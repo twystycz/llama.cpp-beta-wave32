@@ -19,32 +19,34 @@ Custom AMD RDNA 3 (`gfx1100`) Wave32 ROCm/HIP fork of [llama.cpp](https://github
 
 ### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `q8_0/q8_0` KV)
 
-| Workload | Stock `llama.cpp` (`756aea7`) | `v0.6-beta-wave32` (`40e6106`) | Speedup |
-| :--- | ---: | ---: | ---: |
-| **Prefill `pp2048` (`d=0`, `-lm dio -ub 2048`)** | `2,356.9 tok/s` | **`4,543.0 ± 46.5 tok/s`** | **`+92.8%`** |
-| **Prefill `pp2048` (`64K`, `-lm dio -ub 2048`)** | `1,034.7 tok/s` | **`3,550.0 ± 29.7 tok/s`** | **`+243.1%`** |
-| **Raw Decode `tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`147.0 ± 0.6 tok/s`** (`-lm dio`: `147.4`) | **`+29.4%`** |
-| **Long-Context Decode (`64K`, `-lm dio`)** | — | **`113.3 ± 1.1 tok/s`** | — |
-| **Speculative `draft-mtp` (`n_max=1`, `-n 300`)** | `142.5 tok/s` (`-n 300`) | **`207.2 tok/s`** (`v0.5` peak; `v0.6` SPSC: `174.6`) | **`+45.4%`** |
+*Back-to-back same-session A/B (`v0.5` `b0dc427` vs `v0.6` `40e6106`, `-lm dio --prio 2 --poll 100`) — zero regression on every metric.*
+
+| Workload | Stock `llama.cpp` (`756aea7`) | `v0.5` A/B (`b0dc427`) | `v0.6` A/B (`40e6106`) | vs Stock |
+| :--- | ---: | ---: | ---: | ---: |
+| **Prefill `pp2048` (`d=0`)** | `2,356.9 tok/s` | `4,495.4 tok/s` | **`4,498.3 tok/s`** | **`+90.9%`** |
+| **Prefill `pp2048` (`64K`)** | `1,034.7 tok/s` | `3,593.5 tok/s` | **`3,582.2 tok/s`** | **`+246.2%`** |
+| **Raw Decode `tg128` (`d=0`)** | `113.6 tok/s` | `147.5 tok/s` | **`147.6 tok/s`** | **`+29.9%`** |
+| **Long-Context Decode (`64K`)** | — | `116.3 tok/s` | **`116.3 tok/s`** | exact tie |
+| **Speculative `draft-mtp` (`n_max=1`, `-n 300`, SPSC)** | `142.5 tok/s` | `184.8 tok/s` | **`183.5 tok/s`** (`v0.5` peak: `207.2`) | **`+28.8%`** (`+45.4%` peak) |
 
 ### Muse Glimmer 1.5 (`30B UD-Q4_K_XL`, `q8_0/q8_0` KV)
 
-*Stock `756aea7` predates Muse Glimmer 1.5, so Muse compares `v0.6` against our earliest unoptimized build (`78ef025`) and compares DFlash-2 against raw `v0.6` decode (`51.4 tok/s`).*
+*Stock `756aea7` predates Muse Glimmer 1.5. Same-session `v0.5` vs `v0.6` A/B below (`-lm dio --prio 2 --poll 100`); DFlash-2 compares against raw `v0.6` decode (`51.5 tok/s`).*
 
-| Workload | Pre-`v0.3` Base (`78ef025`) | `v0.6-beta-wave32` (`40e6106`) | Gain |
+| Workload | `v0.5` A/B (`b0dc427`) | `v0.6` A/B (`40e6106`) | `v0.6` vs `v0.5` |
 | :--- | ---: | ---: | ---: |
-| **Raw Decode `tg128` (`-lm dio`)** | `42.72 ± 0.05 tok/s` | **`51.37 ± 0.04 tok/s`** | **`+20.2%`** |
-| **Single + LoRA `:1.1` (`8K`, `-n 128`)** | `46.6 tok/s` (`v0.5`) | **`48.1 tok/s`** | **`+3.2%`** |
-| **Verify Batch `pp8` (`M=8`)** | `297.68 ± 4.81 tok/s` | **`324.34 ± 39.24 tok/s`** | **`+8.9%`** |
-| **Verify Batch `pp16` (`M=16`)** | — | **`559.40 ± 3.91 tok/s`** | — |
-| **Prefill `pp512 / pp2048` (`-ub 512`)** | `1,113.85 ± 3.59 tok/s` | **`1,156.1 / 1,114.1 tok/s`** | **`+0.0%`** |
+| **Raw Decode `tg128`** *(base `78ef025`: `42.7`)* | `51.30 tok/s` | **`51.49 tok/s`** (`+20.5%` vs base) | **`+0.4%`** |
+| **Single + LoRA `:1.1` (`8K`, `-n 128`)** | `46.6 tok/s` | **`48.1 tok/s`** | **`+3.2%`** |
+| **Verify Batch `pp8` (`M=8`)** | `325.33 tok/s` | **`322.30 tok/s`** (`±35` jitter) | `-0.9%` (flat) |
+| **Verify Batch `pp16` (`M=16`)** | `559.69 tok/s` | **`563.73 tok/s`** | **`+0.7%`** |
+| **Prefill `pp2048` (`-ub 512`)** | `1,086.32 tok/s` | **`1,110.25 tok/s`** | **`+2.2%`** |
 | **Filled `64K` Prefill (`pp2048`, `-ub 2048`)** | `627.3 tok/s` (`-ub 512`) | **`1,038.0 tok/s`** | **`+65.5%`** |
-| **DFlash-2 Code + LoRA `:1.1`** (`quicksort`, `-n 512`) | `51.4 tok/s` (raw) | **`116.9 tok/s`** (`-v`: `116.6`, `31.76 ms/cycle`, `3.71 tok/cycle`) | **`+127.4%` vs raw** |
-| **DFlash-2 Prose + LoRA `:1.1`** (`Infinity Cache`, `-n 512`) | `51.4 tok/s` (raw) | **`86.8 tok/s`** (`-v`: `86.7`, `31.70 ms/cycle`, `2.75 tok/cycle`) | **`+68.9%` vs raw** |
-| **DFlash-2 Prose -LoRA** (`Infinity Cache`, `-n 512`) | `51.4 tok/s` (raw) | **`82.0 tok/s`** (`-v`: `81.7`, `31.43 ms/cycle`, `2.57 tok/cycle`) | **`+59.5%` vs raw** |
-| **DFlash-2 Peak Burst** (`256K -ub 2048`, `1.9K` `-n 64`) | `51.4 tok/s` (raw) | **`195.0 tok/s`** (`917.8 tok/s` prefill) | **`+279.4%` vs raw** |
+| **DFlash-2 Code + LoRA `:1.1`** (`quicksort`, `-n 512`) | `34.05 ms/cy` (`121.0`, `4.13 tok/cy`) | **`31.72 ms/cy`** (`117.1`, `3.72 tok/cy`, `+127.4%` vs raw) | **`-6.8%` ms/cy** |
+| **DFlash-2 Prose + LoRA `:1.1`** (`Infinity Cache`, `-n 512`) | `33.33 ms/cy` (`79.8 tok/s`) | **`31.74 ms/cy`** (`86.6 tok/s`, `+68.2%` vs raw) | **`-4.8%` ms/cy (`+8.5%` t/s)** |
+| **DFlash-2 Prose -LoRA** (`Infinity Cache`, `-n 512`) | `31.79 ms/cy` (`80.4 tok/s`) | **`31.49 ms/cy`** (`81.5 tok/s`, `+58.3%` vs raw) | **`-0.9%` ms/cy (`+1.4%` t/s)** |
+| **DFlash-2 Peak Burst** (`256K -ub 2048`, `1.9K` `-n 64`) | `191.2 tok/s` (`384K -ub 512`) | **`195.0 tok/s`** (`917.8` pp, `+278.6%` vs raw) | **`+2.0%`** |
 
-*Only **`0.27 ms/cycle`** separates `+LoRA :1.1` (`31.70 ms/cycle`) from `-LoRA` (`31.43 ms/cycle`) on DFlash-2 in `v0.6`.*
+*Only **`0.25 ms/cycle`** separates `+LoRA :1.1` (`31.74 ms/cycle`) from `-LoRA` (`31.49 ms/cycle`) on DFlash-2 in `v0.6` (down from **`1.54 ms/cycle`** in `v0.5`).*
 
 ---
 

@@ -39,15 +39,15 @@
     <!-- KPI 1: Qwen4 Speculative (peak) -->
     <text x="0" y="16" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#8e8e93">Qwen4 draft-mtp · peak</text>
     <text x="0" y="46" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#f5f5f7">207.2 <tspan font-size="13.5" font-weight="400" fill="#8e8e93">tok/s</tspan></text>
-    <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ff9f0a">+45.4% vs stock · 64K pp: 3,550</text>
+    <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ff9f0a">+45.4% vs stock · 64K pp: 3,582</text>
 
     <line x1="252" y1="6" x2="252" y2="66" stroke="#ffffff" stroke-opacity="0.07"/>
 
     <!-- KPI 2: Qwen4 Raw Decode -->
     <g transform="translate(280, 0)">
       <text x="0" y="16" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#8e8e93">Qwen4 Raw Decode · tg128</text>
-      <text x="0" y="46" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#f5f5f7">147.0 <tspan font-size="13.5" font-weight="400" fill="#8e8e93">tok/s</tspan></text>
-      <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ff9f0a">+29.4% vs stock (113.6)</text>
+      <text x="0" y="46" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#f5f5f7">147.6 <tspan font-size="13.5" font-weight="400" fill="#8e8e93">tok/s</tspan></text>
+      <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#ff9f0a">+29.9% vs stock (113.6)</text>
     </g>
 
     <line x1="532" y1="6" x2="532" y2="66" stroke="#ffffff" stroke-opacity="0.07"/>
@@ -56,7 +56,7 @@
     <g transform="translate(560, 0)">
       <text x="0" y="16" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#8e8e93">Muse DFlash-2 · 256K -ub 2048</text>
       <text x="0" y="46" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#f5f5f7">195.0 <tspan font-size="13.5" font-weight="400" fill="#8e8e93">tok/s</tspan></text>
-      <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#0a84ff">+279.4% vs raw · 31.76 ms/cy</text>
+      <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#0a84ff">+278.6% vs raw · 31.72 ms/cy</text>
     </g>
 
     <line x1="812" y1="6" x2="812" y2="66" stroke="#ffffff" stroke-opacity="0.07"/>
@@ -64,8 +64,8 @@
     <!-- KPI 4: Muse Raw Decode -->
     <g transform="translate(840, 0)">
       <text x="0" y="16" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="500" fill="#8e8e93">Muse Raw Decode · tg128</text>
-      <text x="0" y="46" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#f5f5f7">51.4 <tspan font-size="13.5" font-weight="400" fill="#8e8e93">tok/s</tspan></text>
-      <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#0a84ff">+20.2% vs base (42.7)</text>
+      <text x="0" y="46" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="28" font-weight="600" fill="#f5f5f7">51.5 <tspan font-size="13.5" font-weight="400" fill="#8e8e93">tok/s</tspan></text>
+      <text x="0" y="68" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#0a84ff">+20.5% vs base (42.7)</text>
     </g>
   </g>
 </svg>

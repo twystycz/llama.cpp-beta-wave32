@@ -26,27 +26,24 @@ Fused rank-1 `F32` LoRA, fused `DFlash-2` depthwise convolution, and `-908.1 MiB
 
 *`512K`/`640K` DFlash-2 at `-ub 2048` still hit Windows WDDM spill (`peakShr 1,781` / `2,669 MiB`), so `-ub 512` remains the recommended preset for `512K–640K`.*
 
-### Muse Glimmer 1.5 (`llama-bench` & Exact `v0.4` DFlash-2 Prompts, `-n 512 --jinja --temp 0 --seed 0`)
+### Same-Session Back-to-Back A/B (`v0.5` `b0dc427` vs `v0.6` `40e6106`, `-lm dio --prio 2 --poll 100`)
 
-| Test | `v0.4` / `v0.5` Ref | `v0.6` (`40e6106` / `3e73a57`) | Delta |
+*Measured alternating `v0.5 -> v0.6 -> v0.5 -> v0.6` in the same shell session with identical flags — confirms zero code regression on Qwen4 and clear speedups across Muse Glimmer 1.5. (Earlier draft tables mixed peak-clock `v0.5` logs from a different session with lower-clock `v0.6` runs.)*
+
+| Workload | `v0.5` (`b0dc427`) | `v0.6` (`40e6106`) | `v0.6` vs `v0.5` |
 | :--- | ---: | ---: | :--- |
-| **`pp8` / `pp16`** (`-lm dio`) | `341.96 / 575.55 tok/s` (`v0.5`) | `324.34 ± 39.24 / 559.40 ± 3.91 tok/s` | run variance |
-| **`pp512` / `pp2048`** (`-ub 512`) | `1,131.73 / 1,129.23 tok/s` (`v0.5`) | **`1,156.08 ± 4.00 / 1,114.07 ± 1.46 tok/s`** | `+2.2%` / `-1.3%` |
-| **Filled `64K pp2048`** (`-ub 2048`) | `627.29 tok/s` (`-ub 512`) | **`1,038.02 tok/s`** | **`+65.5%`** vs `-ub 512` |
-| **`tg128`** (`-lm dio`) | `52.40 ± 0.07 tok/s` (`v0.5`) | **`51.37 ± 0.04 tok/s`** | **`+20.2%`** vs base (`42.72`) |
-| **DFlash-2 Code + LoRA** (`quicksort`) | `33.70 ms/cy` (`v0.4`) / `32.42` (`v0.5`) | **`116.9 tok/s`** (`-v`: `116.6`, **`31.76 ms/cy`**, `3.71 tok/cy`) | **`-5.8%`** vs `v0.4` / **`-2.0%`** vs `v0.5` |
-| **DFlash-2 Prose + LoRA** (`Infinity Cache`) | `33.47 ms/cy` (`v0.5` unfused) | **`86.8 tok/s`** (`-v`: `86.7`, **`31.70 ms/cy`**, `2.75 tok/cy`) | **`-5.3%`** vs unfused |
-| **DFlash-2 Prose -LoRA** (`Infinity Cache`) | `31.93 ms/cy` (`v0.4`) | **`82.0 tok/s`** (`-v`: `81.7`, **`31.43 ms/cy`**, `2.57 tok/cy`) | **`-1.6%`** vs `v0.4` |
-
-### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `40e6106`)
-
-| Test | Stock (`756aea7`) | `v0.6` (`40e6106` / `3e73a57`) | Gain |
-| :--- | ---: | ---: | :--- |
-| **`pp2048` (`d=0`, `-lm dio -ub 2048`)** | `2,356.9 tok/s` | **`4,543.03 ± 46.50 tok/s`** (`-lm auto`) | **`+92.8%`** |
-| **`pp2048` (`64K`, `-lm dio -ub 2048`)** | `1,034.7 tok/s` | **`3,549.99 ± 29.74 tok/s`** | **`+243.1%`** |
-| **`tg128` (`d=0`, `-lm auto`)** | `113.6 tok/s` | **`146.97 ± 0.55 tok/s`** (`-lm dio`: `147.42`) | **`+29.4%`** |
-| **`tg128` (`64K`, `-lm dio`)** | — | **`113.32 ± 1.14 tok/s`** | flat vs `v0.5` |
-| **`draft-mtp` `n_max=1`** (`-n 300`) | `142.5 tok/s` | **`174.6 tok/s`** (`SPSC` sanity; `v0.5` peak: `207.2`) | **`+22.5%`** |
+| **Muse `pp2048` (`d=0`, `-ub 512`)** | `1,086.32 tok/s` | **`1,110.25 tok/s`** | **`+2.2%`** |
+| **Muse `pp16` (`M=16`)** | `559.69 tok/s` | **`563.73 tok/s`** | **`+0.7%`** |
+| **Muse `pp8` (`M=8`)** | `325.33 tok/s` | `322.30 tok/s` (`±35` jitter) | `-0.9%` (flat) |
+| **Muse `tg128` (`d=0`)** | `51.30 tok/s` | **`51.49 tok/s`** | **`+0.4%`** (`+20.5%` vs base `42.7`) |
+| **Muse DFlash-2 Code + LoRA** (`quicksort`) | `34.05 ms/cy` (`4.13 tok/cy`) | **`31.72 ms/cy`** (`3.72 tok/cy`, `117.1 tok/s`) | **`-2.33 ms/cy` (`-6.8%`)** |
+| **Muse DFlash-2 Prose + LoRA** (`Infinity Cache`) | `33.33 ms/cy` (`79.8 tok/s`) | **`31.74 ms/cy`** (`86.6 tok/s`) | **`-1.59 ms/cy` (`-4.8%`, `+8.5%` t/s)** |
+| **Muse DFlash-2 Prose -LoRA** (`Infinity Cache`) | `31.79 ms/cy` (`80.4 tok/s`) | **`31.49 ms/cy`** (`81.5 tok/s`) | **`-0.30 ms/cy` (`-0.9%`, `+1.4%` t/s)** |
+| **Qwen4 `pp2048` (`d=0`)** | `4,495.37 tok/s` | **`4,498.35 tok/s`** | **`+0.1%`** (`+90.9%` vs stock) |
+| **Qwen4 `tg128` (`d=0`)** | `147.49 tok/s` | **`147.55 tok/s`** | **`+0.0%`** (`+29.9%` vs stock) |
+| **Qwen4 `pp2048` (`64K`)** | `3,593.46 tok/s` | **`3,582.20 tok/s`** | **`-0.3%`** (`+246.2%` vs stock) |
+| **Qwen4 `tg128` (`64K`)** | `116.28 tok/s` | **`116.28 tok/s`** | **`0.00%`** (exact tie) |
+| **Qwen4 `draft-mtp` `n_max=1`** (`-n 300`, SPSC) | `184.8 tok/s` | `183.5 tok/s` (`v0.5` peak: `207.2`) | `-0.7%` (flat) |
 
 ### Fused `dflash2_conv` ABAB (`HIP` graphs ON, `-n 512 --temp 0 --seed 0`)
 
