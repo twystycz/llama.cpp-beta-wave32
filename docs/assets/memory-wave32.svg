@@ -75,6 +75,6 @@
   </g>
 
   <text x="36" y="304" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">
-    384K DFlash-2 + LoRA (-ub 2048): 202.4/125.5 (spill) → 906.6/194.7 tok/s (peakShr 1,677 MiB) · 256K: 917.8/195.0 tok/s (peakShr 1,665 MiB) · 0 reallocs.
+    v0.4 → v0.6 GPU compute buffer · v0.7 adds 0 MiB GPU VRAM (4 MiB pinned host RAM per sched)
   </text>
 </svg>

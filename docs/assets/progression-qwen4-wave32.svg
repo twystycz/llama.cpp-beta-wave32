@@ -11,7 +11,7 @@
 
   <!-- Header -->
   <text x="36" y="42" font-family="-apple-system, BlinkMacSystemFont, SF Pro Display, Segoe UI, Helvetica, Arial, sans-serif" font-size="19" font-weight="600" fill="#f5f5f7">
-    Qwen4-35B-A3B · Same-Session v0.5 vs v0.6 &amp; vs Stock
+    Qwen4-35B-A3B · Stock vs v0.6 / v0.7 (verified flat)
   </text>
   <text x="36" y="62" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="12.5" fill="#8e8e93">
     Q3_K_M · PLE on CPU · q8_0/q8_0 KV · RX 7900 XTX · back-to-back A/B (-lm dio --prio 2 --poll 100) · % vs stock (756aea7)
@@ -36,7 +36,7 @@
       <rect x="64" y="39" width="196" height="9" rx="4.5" fill="#ff9f0a" fill-opacity="0.68"/>
       <text x="444" y="48" text-anchor="end" fill="#d1d1d6">4,495.4 tok/s (+90.7%)</text>
 
-      <text x="0" y="82" font-weight="600" fill="#f5f5f7">v0.6 A/B</text>
+      <text x="0" y="82" font-weight="600" fill="#f5f5f7">v0.7 A/B</text>
       <rect x="64" y="73" width="196" height="9" rx="4.5" fill="#26262e"/>
       <rect x="64" y="73" width="196" height="9" rx="4.5" fill="#ff9f0a"/>
       <text x="444" y="82" text-anchor="end" font-weight="600" fill="#f5f5f7">4,498.3 tok/s (+90.9%)</text>
@@ -62,7 +62,7 @@
       <rect x="64" y="39" width="196" height="9" rx="4.5" fill="#ff9f0a" fill-opacity="0.68"/>
       <text x="444" y="48" text-anchor="end" fill="#d1d1d6">147.5 tok/s (+29.8%)</text>
 
-      <text x="0" y="82" font-weight="600" fill="#f5f5f7">v0.6 A/B</text>
+      <text x="0" y="82" font-weight="600" fill="#f5f5f7">v0.7 A/B</text>
       <rect x="64" y="73" width="196" height="9" rx="4.5" fill="#26262e"/>
       <rect x="64" y="73" width="196" height="9" rx="4.5" fill="#ff9f0a"/>
       <text x="444" y="82" text-anchor="end" font-weight="600" fill="#f5f5f7">147.6 tok/s (+29.9%)</text>
@@ -70,6 +70,6 @@
   </g>
 
   <text x="36" y="304" font-family="-apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI, Helvetica, Arial, sans-serif" font-size="11" fill="#6e6e73">
-    Same-session 64K: pp2048 3,593.5 (v0.5) vs 3,582.2 (v0.6, +246.2% vs stock) · tg128 116.3 vs 116.3 (exact tie) · peak session: 153.0 tg128 / 207.2 draft-mtp.
+    Warm v0.6 vs v0.7 ABBA (-ub 512, -r 3): pp2048 3,127.9 vs 3,112.8 (-0.5%) · tg128 147.4 vs 146.9 (-0.3%) · peak: 153.0 tg128 / 207.2 draft-mtp.
   </text>
 </svg>
