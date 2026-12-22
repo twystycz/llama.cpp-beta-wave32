@@ -3399,7 +3399,8 @@ ggml_status llama_context::graph_compute(
     const bool prof_match =
         (profile_mode == 1 && !batched) ||
         (profile_mode == 2 && batched && n_nodes_cur > 1000) ||
-        (profile_mode == 3 && n_nodes_cur > 10 && n_nodes_cur <= 500);
+        (profile_mode == 3 && n_nodes_cur > 10 && n_nodes_cur <= 500) ||
+        (profile_mode == 4 && n_nodes_cur >= 500 && n_nodes_cur <= 1000);
     const bool split_match = profile_mode > 1 ? prof_match : !batched;
 
     int cur_tg_call = 0;

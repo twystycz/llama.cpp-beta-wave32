@@ -81,14 +81,16 @@ struct ggml_cuda_flash_attn_ext_f16_extra_data {
     uintptr_t end;
 };
 
-static inline int64_t ggml_cuda_fattn_get_f16_kv_chunk(const ggml_tensor * dst) {
-    static const int64_t chunk_kv = []() -> int64_t {
+static inline int64_t ggml_cuda_fattn_get_f16_kv_chunk(const ggml_tensor * dst, const bool for_alloc = false) {
+    static const int64_t env_chunk_kv = []() -> int64_t {
         const char * env = getenv("GGML_HIP_F16_KV_CHUNK");
-        return env != nullptr ? std::atoll(env) : 8192;
+        return env != nullptr ? std::atoll(env) : -1;
     }();
-    if (chunk_kv <= 0 || chunk_kv % 256 != 0) {
+    const int64_t max_chunk = env_chunk_kv >= 0 ? env_chunk_kv : 65536;
+    if (max_chunk <= 0 || max_chunk % 256 != 0) {
         return 0;
     }
+    const ggml_tensor * Q       = dst->src[0];
     const ggml_tensor * K       = dst->src[1];
     const ggml_tensor * V       = dst->src[2];
     const ggml_tensor * mask    = dst->src[3];
@@ -103,6 +105,13 @@ static inline int64_t ggml_cuda_fattn_get_f16_kv_chunk(const ggml_tensor * dst) 
     if (K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16) {
         return 0;
     }
+    // Keep persistent scratch reservation sized for max_chunk (default 65536),
+    // but use 8192 at runtime for prefill (Q->ne[1] >= 128) to fit RDNA 3 Infinity Cache
+    // without adding chunk-combine overhead to deep decode (tg128).
+    // Explicit GGML_HIP_F16_KV_CHUNK caps both reserve and runtime.
+    const int64_t chunk_kv = (!for_alloc && env_chunk_kv < 0 && Q && Q->ne[1] >= 128)
+        ? std::min<int64_t>(max_chunk, 8192)
+        : max_chunk;
     if (K->ne[3] != 1 || V->ne[3] != 1 || K->ne[1] != V->ne[1] || K->ne[1] <= chunk_kv) {
         return 0;
     }
@@ -126,7 +135,7 @@ static inline int64_t ggml_cuda_fattn_get_f16_kv_chunk(const ggml_tensor * dst) 
 }
 
 static inline ggml_cuda_flash_attn_ext_f16_extra_data ggml_cuda_flash_attn_ext_get_f16_extra_data(
-        const ggml_tensor * dst, const bool need_f16_K, const bool need_f16_V, const bool allow_kv_chunk = false) {
+        const ggml_tensor * dst, const bool need_f16_K, const bool need_f16_V, const bool allow_kv_chunk = false, const bool for_alloc = false) {
     GGML_ASSERT(dst->op == GGML_OP_FLASH_ATTN_EXT);
 
     const ggml_tensor * K = dst->src[1];
@@ -136,7 +145,7 @@ static inline ggml_cuda_flash_attn_ext_f16_extra_data ggml_cuda_flash_attn_ext_g
     GGML_ASSERT(V != nullptr);
 
     const bool V_is_K_view = V->view_src && (V->view_src == K || (V->view_src == K->view_src && V->view_offs == K->view_offs));
-    const int64_t kv_chunk = allow_kv_chunk ? ggml_cuda_fattn_get_f16_kv_chunk(dst) : 0;
+    const int64_t kv_chunk = allow_kv_chunk ? ggml_cuda_fattn_get_f16_kv_chunk(dst, for_alloc) : 0;
 
     ggml_cuda_flash_attn_ext_f16_extra_data data = {};
     data.end = (uintptr_t) dst->data + ggml_nbytes(dst);
@@ -1508,9 +1517,9 @@ void launch_fattn(
     const int cc  = ggml_cuda_info().devices[id].cc;
     const int nsm = ggml_cuda_info().devices[id].nsm;
 
-    const int64_t kv_chunk = (stream_k && need_f16_K && need_f16_V) ? ggml_cuda_fattn_get_f16_kv_chunk(KQV) : 0;
+    const int64_t kv_chunk = (stream_k && need_f16_K && need_f16_V) ? ggml_cuda_fattn_get_f16_kv_chunk(KQV, false) : 0;
     const ggml_cuda_flash_attn_ext_f16_extra_data f16_extra =
-        ggml_cuda_flash_attn_ext_get_f16_extra_data(KQV, need_f16_K, need_f16_V, kv_chunk > 0);
+        ggml_cuda_flash_attn_ext_get_f16_extra_data(KQV, need_f16_K, need_f16_V, kv_chunk > 0, false);
 
     if (kv_chunk > 0) {
         const int ntiles_x     = ((Q->ne[1] + ncols1 - 1) / ncols1);
