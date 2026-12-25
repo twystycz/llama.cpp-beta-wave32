@@ -896,8 +896,8 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_rdna3(
 // NW=8 warps load TK=32 K+V rows into LDS once; each warp handles 1 q_tok x 16 heads via:
 //   Q@K^T: 16x __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32 (native int8 q8_0/q8_1)
 //   P@V:   16x __builtin_amdgcn_wmma_f32_16x16x16_f16_w32 (dequantized V transposed once in LDS, FP32 accum)
-template <int TK = 32>
-__launch_bounds__(256, 1)
+template <int TK = 32, int MIN_BLOCKS = 1>
+__launch_bounds__(256, MIN_BLOCKS)
 static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
         const float * __restrict__ Q_ptr,
         const char  * __restrict__ K_ptr,
@@ -923,7 +923,8 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
     constexpr int NW = 8;
     constexpr int NC_G = 16;
     constexpr int NT = TK / 16;
-    static_assert(TK == 32, "tuned for TK=32");
+    constexpr int LR = TK / 32;
+    static_assert(TK == 32 || TK == 64, "supported TK values: 32, 64");
 
     const int lane   = threadIdx.x; // 0..31
     const int warp   = threadIdx.y; // 0..7
@@ -950,19 +951,19 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
     const int32_t lim_reg = (implicit_causal && q_active) ? ((const int32_t *) mask_ptr)[q_tok] : ne11;
 
     // 16B-aligned padded strides enable ds_read_b128 (8x fewer LDS ops than u16!)
-    __shared__ __align__(16) int32_t  K_qs_s[TK][D / 4 + 4];      //  4,608 B
-    __shared__ __align__(16) float    K_d_s[TK][D / QK8_0];       //    512 B
-    __shared__ __align__(16) _Float16 V_f16_s[D][TK + 8];         // 10,240 B (transposed, dequantized once, 16B-aligned rows)
-    __shared__ __align__(16) float    Q_d_s[NW][NC_G][D / QK8_0]; //  2,048 B
-    __shared__ __align__(16) _Float16 P_s[NW][NC_G][TK + 8];      // 10,240 B (reused for Q quant at startup, 16B-aligned rows)
-    // Total LDS = 27,648 B (27.0 KB -> 2 blocks/CU = 54.0 KB < 64 KB!)
+    __shared__ __align__(16) int32_t  K_qs_s[TK][D / 4 + 4];
+    __shared__ __align__(16) float    K_d_s[TK][D / QK8_0];
+    __shared__ __align__(16) _Float16 V_f16_s[D][TK + 8];
+    __shared__ __align__(16) float    Q_d_s[NW][NC_G][D / QK8_0];
+    __shared__ __align__(16) _Float16 P_s[NW][NC_G][TK + 8];
+    // For TK=64, stage Q_i8 in LDS (exact 64 KiB total) to eliminate the 72B VGPR spill with zero unroll loss.
+    __shared__ __align__(16) int32_t  Q_i8_s[TK == 64 ? NW : 1][TK == 64 ? NC_G : 1][TK == 64 ? (D / 4) : 1];
 
-    // Quantize Q (16 heads x D=128) to q8_1 once; hold Q_i8 in 32 VGPRs per thread.
-    // Fold log2(e) into softmax scale so inner loop uses single-cycle hardware v_exp_f32 (exp2f).
+    // Quantize Q (16 heads x D=128) to q8_1 once; fold log2(e) into scale for hardware exp2f.
     constexpr float LOG2E = 1.44269504088896340736f;
     int32_t * Q_tmp_i32 = (int32_t *) &P_s[warp][0][0];
     float2  * Q_tmp_ds  = (float2 *)  (Q_tmp_i32 + D / 4);
-    int32x4_t Q_i8[4][2];
+    int32x4_t Q_i8[TK == 64 ? 1 : 4][2];
     for (int g = 0; g < NC_G; ++g) {
         if (q_active) {
             quantize_q8_1_to_shared<float2, 32>(Q + int64_t(g) * s02, scale, Q_tmp_i32, Q_tmp_ds);
@@ -971,15 +972,19 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
         if (q_active && lane < 4) {
             Q_d_s[warp][g][lane] = Q_tmp_ds[lane].x * LOG2E;
         }
-        if (l16 == g) {
+        if constexpr (TK == 64) {
+            Q_i8_s[warp][g][lane] = q_active ? Q_tmp_i32[lane] : 0;
+        } else {
+            if (l16 == g) {
 #pragma unroll
-            for (int ib = 0; ib < 4; ++ib) {
-                if (q_active) {
-                    Q_i8[ib][0] = { Q_tmp_i32[ib * 8 + 0], Q_tmp_i32[ib * 8 + 1], Q_tmp_i32[ib * 8 + 2], Q_tmp_i32[ib * 8 + 3] };
-                    Q_i8[ib][1] = { Q_tmp_i32[ib * 8 + 4], Q_tmp_i32[ib * 8 + 5], Q_tmp_i32[ib * 8 + 6], Q_tmp_i32[ib * 8 + 7] };
-                } else {
-                    Q_i8[ib][0] = { 0, 0, 0, 0 };
-                    Q_i8[ib][1] = { 0, 0, 0, 0 };
+                for (int ib = 0; ib < 4; ++ib) {
+                    if (q_active) {
+                        Q_i8[ib][0] = { Q_tmp_i32[ib * 8 + 0], Q_tmp_i32[ib * 8 + 1], Q_tmp_i32[ib * 8 + 2], Q_tmp_i32[ib * 8 + 3] };
+                        Q_i8[ib][1] = { Q_tmp_i32[ib * 8 + 4], Q_tmp_i32[ib * 8 + 5], Q_tmp_i32[ib * 8 + 6], Q_tmp_i32[ib * 8 + 7] };
+                    } else {
+                        Q_i8[ib][0] = { 0, 0, 0, 0 };
+                        Q_i8[ib][1] = { 0, 0, 0, 0 };
+                    }
                 }
             }
         }
@@ -1035,32 +1040,41 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
     };
 
     // Pre-issue global load for the first tile (software pipelining!)
-    int32_t ktmp_next[4], vtmp_next[4];
-    float   kd_next = 0.0f, vd_next = 0.0f;
+    int32_t ktmp_next[LR][4], vtmp_next[LR][4];
+    float   kd_next[LR], vd_next[LR];
+#pragma unroll
+    for (int lr = 0; lr < LR; ++lr) { kd_next[lr] = 0.0f; vd_next[lr] = 0.0f; }
     int k_VKQ_0 = blockIdx.y * TK;
     if (k_VKQ_0 < k_VKQ_max) {
-        const int k_row = k_VKQ_0 + ld_row;
-        const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_row) * s11);
-        const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_row) * s21);
-        load_q8_uniform((const char *) (K_q8[ld_ib].qs + ld_half * 16), ld_ib, ktmp_next);
-        load_q8_uniform((const char *) (V_q8[ld_ib].qs + ld_half * 16), ld_ib, vtmp_next);
-        if (ld_half == 0) {
-            kd_next = __half2float(K_q8[ld_ib].d);
+#pragma unroll
+        for (int lr = 0; lr < LR; ++lr) {
+            const int k_row = k_VKQ_0 + lr * 32 + ld_row;
+            const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_row) * s11);
+            const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_row) * s21);
+            load_q8_uniform((const char *) (K_q8[ld_ib].qs + ld_half * 16), ld_ib, ktmp_next[lr]);
+            load_q8_uniform((const char *) (V_q8[ld_ib].qs + ld_half * 16), ld_ib, vtmp_next[lr]);
+            if (ld_half == 0) {
+                kd_next[lr] = __half2float(K_q8[ld_ib].d);
+            }
+            vd_next[lr] = __half2float(V_q8[ld_ib].d);
         }
-        vd_next = __half2float(V_q8[ld_ib].d);
     }
 
     for (; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += stride_k_step) {
         // Store prefetched tile into LDS (16B ds_write_b128 for K!)
-        *(int4 *) &K_qs_s[ld_row][ld_col0] = make_int4(ktmp_next[0], ktmp_next[1], ktmp_next[2], ktmp_next[3]);
-        if (ld_half == 0) {
-            K_d_s[ld_row][ld_ib] = kd_next;
-        }
-        {
-            const int8_t * vb = (const int8_t *) vtmp_next;
 #pragma unroll
-            for (int d = 0; d < 16; ++d) {
-                V_f16_s[ld_d0 + d][ld_row] = (_Float16) (vd_next * float(vb[d]));
+        for (int lr = 0; lr < LR; ++lr) {
+            const int row_s = lr * 32 + ld_row;
+            *(int4 *) &K_qs_s[row_s][ld_col0] = make_int4(ktmp_next[lr][0], ktmp_next[lr][1], ktmp_next[lr][2], ktmp_next[lr][3]);
+            if (ld_half == 0) {
+                K_d_s[row_s][ld_ib] = kd_next[lr];
+            }
+            {
+                const int8_t * vb = (const int8_t *) vtmp_next[lr];
+#pragma unroll
+                for (int d = 0; d < 16; ++d) {
+                    V_f16_s[ld_d0 + d][row_s] = (_Float16) (vd_next[lr] * float(vb[d]));
+                }
             }
         }
         __syncthreads();
@@ -1068,22 +1082,25 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
         // Issue global load for NEXT tile while WMMA runs on CURRENT tile!
         const int k_next = k_VKQ_0 + stride_k_step;
         if (k_next < k_VKQ_max) {
-            const int k_row = k_next + ld_row;
-            const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_row) * s11);
-            const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_row) * s21);
-            load_q8_uniform((const char *) (K_q8[ld_ib].qs + ld_half * 16), ld_ib, ktmp_next);
-            load_q8_uniform((const char *) (V_q8[ld_ib].qs + ld_half * 16), ld_ib, vtmp_next);
-            if (ld_half == 0) {
-                kd_next = __half2float(K_q8[ld_ib].d);
+#pragma unroll
+            for (int lr = 0; lr < LR; ++lr) {
+                const int k_row = k_next + lr * 32 + ld_row;
+                const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_row) * s11);
+                const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_row) * s21);
+                load_q8_uniform((const char *) (K_q8[ld_ib].qs + ld_half * 16), ld_ib, ktmp_next[lr]);
+                load_q8_uniform((const char *) (V_q8[ld_ib].qs + ld_half * 16), ld_ib, vtmp_next[lr]);
+                if (ld_half == 0) {
+                    kd_next[lr] = __half2float(K_q8[ld_ib].d);
+                }
+                vd_next[lr] = __half2float(V_q8[ld_ib].d);
             }
-            vd_next = __half2float(V_q8[ld_ib].d);
         }
 
         const bool skip_warp = !q_active || (implicit_causal && k_VKQ_0 > lim_reg);
         if (!skip_warp) {
             const bool need_mask = !implicit_causal ? (maskh != nullptr) : (k_VKQ_0 + TK > lim_reg);
 
-            // 1) Q @ K^T via 16x wmma_i32_16x16x16_iu8_w32 (ib-outer hoists Q_d loads across nt=0,1!)
+            // 1) Q @ K^T via wmma_i32_16x16x16_iu8_w32
             float KQ[NT][8];
 #pragma unroll
             for (int nt = 0; nt < NT; ++nt) {
@@ -1094,23 +1111,28 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
             }
 #pragma unroll
             for (int ib = 0; ib < 4; ++ib) {
-                const float kd0 = K_d_s[l16][ib];
-                const float kd1 = K_d_s[16 + l16][ib];
-                const int32x4_t k00 = *(const int32x4_t *) &K_qs_s[l16][ib * 8 + 0];
-                const int32x4_t k01 = *(const int32x4_t *) &K_qs_s[l16][ib * 8 + 4];
-                const int32x4_t k10 = *(const int32x4_t *) &K_qs_s[16 + l16][ib * 8 + 0];
-                const int32x4_t k11 = *(const int32x4_t *) &K_qs_s[16 + l16][ib * 8 + 4];
-                int32x8_t dot0 = { 0, 0, 0, 0, 0, 0, 0, 0 };
-                int32x8_t dot1 = { 0, 0, 0, 0, 0, 0, 0, 0 };
-                dot0 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][0], true, k00, dot0, false);
-                dot0 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][1], true, k01, dot0, false);
-                dot1 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][0], true, k10, dot1, false);
-                dot1 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][1], true, k11, dot1, false);
+                int32x4_t qa0, qa1;
+                if constexpr (TK == 64) {
+                    qa0 = *(const int32x4_t *) &Q_i8_s[warp][l16][ib * 8 + 0];
+                    qa1 = *(const int32x4_t *) &Q_i8_s[warp][l16][ib * 8 + 4];
+                } else {
+                    qa0 = Q_i8[ib][0];
+                    qa1 = Q_i8[ib][1];
+                }
 #pragma unroll
-                for (int r = 0; r < 8; ++r) {
-                    const float qd = Q_d_s[warp][2 * r + lhi][ib];
-                    KQ[0][r] += float(dot0[r]) * (kd0 * qd);
-                    KQ[1][r] += float(dot1[r]) * (kd1 * qd);
+                for (int nt = 0; nt < NT; ++nt) {
+                    const int krow = nt * 16 + l16;
+                    const float kd = K_d_s[krow][ib];
+                    const int32x4_t k0 = *(const int32x4_t *) &K_qs_s[krow][ib * 8 + 0];
+                    const int32x4_t k1 = *(const int32x4_t *) &K_qs_s[krow][ib * 8 + 4];
+                    int32x8_t dot = { 0, 0, 0, 0, 0, 0, 0, 0 };
+                    dot = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, qa0, true, k0, dot, false);
+                    dot = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, qa1, true, k1, dot, false);
+#pragma unroll
+                    for (int r = 0; r < 8; ++r) {
+                        const float qd = Q_d_s[warp][2 * r + lhi][ib];
+                        KQ[nt][r] += float(dot[r]) * (kd * qd);
+                    }
                 }
             }
             if (need_mask) {
@@ -1128,19 +1150,27 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
             // 2) Online softmax using native exp2f (v_exp_f32!)
 #pragma unroll
             for (int r = 0; r < 8; ++r) {
-                float m_new = fmaxf(KQ_max[r], fmaxf(KQ[0][r], KQ[1][r]) + KQ_MAX_OFFSET_LOG2);
+                float m_tile = KQ[0][r];
+#pragma unroll
+                for (int nt = 1; nt < NT; ++nt) {
+                    m_tile = fmaxf(m_tile, KQ[nt][r]);
+                }
+                float m_new = fmaxf(KQ_max[r], m_tile + KQ_MAX_OFFSET_LOG2);
 #pragma unroll
                 for (int offset = 8; offset >= 1; offset >>= 1) {
                     m_new = fmaxf(m_new, ggml_cuda_shfl_xor(m_new, offset, WARP_SIZE));
                 }
                 const float m_scale = exp2f(KQ_max[r] - m_new);
                 KQ_max[r] = m_new;
-                const float p0 = exp2f(KQ[0][r] - m_new);
-                const float p1 = exp2f(KQ[1][r] - m_new);
-                KQ_sum[r] = KQ_sum[r] * m_scale + (p0 + p1);
                 const int m_head = 2 * r + lhi;
-                P_s[warp][m_head][l16]      = (_Float16) p0;
-                P_s[warp][m_head][16 + l16] = (_Float16) p1;
+                float p_sum = 0.0f;
+#pragma unroll
+                for (int nt = 0; nt < NT; ++nt) {
+                    const float p = exp2f(KQ[nt][r] - m_new);
+                    p_sum += p;
+                    P_s[warp][m_head][nt * 16 + l16] = (_Float16) p;
+                }
+                KQ_sum[r] = KQ_sum[r] * m_scale + p_sum;
 #pragma unroll
                 for (int dt = 0; dt < 8; ++dt) {
                     VKQ[dt][r] *= m_scale;
@@ -1148,28 +1178,22 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
             }
             ggml_cuda_syncwarp();
 
-            // 3) P @ V via 16x wmma_f32_16x16x16_f16_w32 (unroll 1 cuts VGPRs below 242!)
-            const int4 * P_row0 = (const int4 *) &P_s[warp][l16][0];
-            const int4 * P_row1 = (const int4 *) &P_s[warp][l16][16];
-            halfx16_t A_p0, A_p1;
-            {
-                const int4 a0 = P_row0[0], a1 = P_row0[1];
-                const int4 b0 = P_row1[0], b1 = P_row1[1];
-                memcpy(&A_p0, &a0, 16); memcpy(((char *) &A_p0) + 16, &a1, 16);
-                memcpy(&A_p1, &b0, 16); memcpy(((char *) &A_p1) + 16, &b1, 16);
-            }
+            // 3) P @ V via wmma_f32_16x16x16_f16_w32
 #pragma unroll
-            for (int dt = 0; dt < 8; ++dt) {
-                const int d_col = dt * 16 + l16;
-                const int4 * V_row0 = (const int4 *) &V_f16_s[d_col][0];
-                const int4 * V_row1 = (const int4 *) &V_f16_s[d_col][16];
-                halfx16_t B_v0, B_v1;
-                const int4 v00 = V_row0[0], v01 = V_row0[1];
-                const int4 v10 = V_row1[0], v11 = V_row1[1];
-                memcpy(&B_v0, &v00, 16); memcpy(((char *) &B_v0) + 16, &v01, 16);
-                memcpy(&B_v1, &v10, 16); memcpy(((char *) &B_v1) + 16, &v11, 16);
-                VKQ[dt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(A_p0, B_v0, VKQ[dt]);
-                VKQ[dt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(A_p1, B_v1, VKQ[dt]);
+            for (int nt = 0; nt < NT; ++nt) {
+                const int4 * P_row = (const int4 *) &P_s[warp][l16][nt * 16];
+                halfx16_t A_p;
+                const int4 a0 = P_row[0], a1 = P_row[1];
+                memcpy(&A_p, &a0, 16); memcpy(((char *) &A_p) + 16, &a1, 16);
+#pragma unroll
+                for (int dt = 0; dt < 8; ++dt) {
+                    const int d_col = dt * 16 + l16;
+                    const int4 * V_row = (const int4 *) &V_f16_s[d_col][nt * 16];
+                    halfx16_t B_v;
+                    const int4 v0 = V_row[0], v1 = V_row[1];
+                    memcpy(&B_v, &v0, 16); memcpy(((char *) &B_v) + 16, &v1, 16);
+                    VKQ[dt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(A_p, B_v, VKQ[dt]);
+                }
             }
         }
         __syncthreads();
@@ -1223,7 +1247,10 @@ static void launch_flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(ggml_backend_cuda_cont
     const int ntiles_g   = gqa_ratio / 16;
     const int ntiles_dst = ntiles_x * ntiles_g * K->ne[2] * Q->ne[3];
     const int n_kv       = K->ne[1];
-    const int ntiles_KV  = n_kv / 32;
+    const char * tk_env = getenv("GGML_HIP_FATTN_GQA_TK");
+    const int tk_mode = tk_env ? atoi(tk_env) : 64;
+    const int tk = (tk_mode == 32 || tk_mode == 33) ? 32 : 64;
+    const int ntiles_KV  = n_kv / tk;
 
     cudaStream_t main_stream = ctx.stream();
     ggml_cuda_pool & pool = ctx.pool();
@@ -1260,7 +1287,10 @@ static void launch_flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(ggml_backend_cuda_cont
 
     const dim3 blocks_num(ntiles_x, parallel_blocks, ntiles_g * K->ne[2] * Q->ne[3]);
     const dim3 block_dim(WARP_SIZE, 8, 1);
-    ggml_cuda_kernel_launch(flash_attn_ext_vec_q8_0_gqa_wmma_rdna3<32>,
+    auto k_fn = (tk_mode == 64) ? flash_attn_ext_vec_q8_0_gqa_wmma_rdna3<64, 1>
+              : (tk_mode == 33) ? flash_attn_ext_vec_q8_0_gqa_wmma_rdna3<32, 2>
+                                : flash_attn_ext_vec_q8_0_gqa_wmma_rdna3<32, 1>;
+    ggml_cuda_kernel_launch(k_fn,
         ggml_cuda_kernel_launch_params(blocks_num, block_dim, 0, main_stream),
         (const float *) Q->data,
         (const char *) K->data,
