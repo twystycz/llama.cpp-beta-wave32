@@ -1,70 +1,72 @@
-Wave32 GQA-shared `q8_0` FlashAttention for long KV caches (`K >= 16384`) and a 4-slot pinned host staging ring removing blocking H2D input syncs on **RX 7900 XTX (`gfx1100`)** under Windows 11.
+Wave32 WMMA `TK=64` single-KV-read `q8_0` FlashAttention, non-temporal `vec128` `f32`/`bf16` row-per-block GEMV + `hc_up` prefetch, and `256`-thread `128×128` `Q3_K`/`Q5_K` MMQ tiles on **RX 7900 XTX (`gfx1100`)** under Windows 11.
 
-*Code commit: `2e4016f` (tag `v0.7-beta-wave32`).*
+*Code commit: `0113576` (tag `v0.8-beta-wave32`).*
 
-## Headline Improvements (`v0.6` → `v0.7`)
+## Headline Improvements (`v0.7` → `v0.8`)
 
 | Optimization | Impact | Notes |
 | :--- | :--- | :--- |
-| **GQA-shared `q8_0` FlashAttention (`01d7439`)** | Muse `pp8` (`-b 2048 -ub 2048 -lm dio`): `128K` **`+23.9%`** (`-10.88 ms`), `256K` **`+39.5%`** (`-23.66 ms`); `-ub 512`: `32K` **`+2.4%`**, `64K` **`+3.6%`**, `128K` **`+5.0%`**; `64K` DFlash-2 **`-1.68 ms/cy`** | `<4, 4, 8>` Wave32 kernel (`234` VGPR, `0` spills, `6` waves/SIMD, `288` blocks = exact 1-wave fill on 96 CUs). Shares each `q8_0` K/V row across `16` `(q_tok, head)` pairs (`8` times fewer redundant KV reads vs `2x1`) with `128 B` K coalescing. Guarded to `K->ne[1] >= 16384` and `Q->ne[1] >= 5` so all 39 `SWA-2048` layers, `pp4`, and short contexts stay on `fattn-vec`. Kill switch: `GGML_HIP_NO_FATTN_GQA_Q8=1`. |
-| **4-slot pinned host H2D staging ring (`2e4016f`)** | Isolated `h2d`: `0.40–0.73 → 0.24–0.30 ms`; DFlash-2 ABBA: `Code+LoRA` **`-0.63 ms/cy` (`+2.0%`)**, `Prose+LoRA` **`-0.34 ms/cy` (`+1.1%`)** | Stages small host inputs (`<= 256 KiB`) into `4 * 1 MiB` pinned host slabs per scheduler with event recording right after the copy loop, removing the blocking `ggml_backend_synchronize(split_backend)` before graph launch. Overflow past `1 MiB` falls back cleanly to direct async copy + sync. `0 MiB` GPU VRAM added. Kill switch: `GGML_HIP_NO_HOST_STAGE=1`. |
+| **Wave32 WMMA `TK=64` `q8_0` FlashAttention (`b31225a`, `5836356`)** | Muse `pp8` (`-b 2048 -ub 2048 -lm dio`): `64K` **`+27.0%`** (`-8.12 ms`), `128K` **`+28.0%`** (`+58.6%` vs `v0.6`), `256K` **`+42.2%`** (`+98.3%` vs `v0.6`); `64K` DFlash-2 **`-19.6% ms/cy`** (`-8.95 ms/cy`, `+20.2%` tok/s) | Cooperative-LDS single-KV-read Wave32 WMMA kernel (`D=128`, `gqa%16==0`, `K>=1024`, `Q>=5`). `8` warps cooperatively load `TK=64` `q8_0` K/V rows into LDS once (eliminating redundant GDDR6 reads across query tokens) and run native `int8` WMMA (`Q@K^T`) + FP16 WMMA with FP32 accum (`P@V`) + hardware `exp2f` softmax. Staging `Q_i8` in LDS (exact `65,536 B` LDS) cut register spills from `72 B` to `12 B` (`VGPR=256`, `SGPR=46`; `TK=32` fallback is `246` VGPR, `27,648 B` LDS, `0` spills). Toggles: `GGML_HIP_NO_FATTN_GQA_Q8=1`, `GGML_HIP_FATTN_GQA_COOP=0`, `GGML_HIP_FATTN_GQA_TK=32\|64`, `GGML_HIP_FATTN_GQA_MIN_K=N`, `GGML_HIP_FATTN_GQA_PB=N`. |
+| **Wave32 NT `vec128` `f32`/`bf16` GEMV + `hc_up` prefetch (`0ef2df6`)** | Qwen4 `tg128` **`+1.88%`** (`148.25 → 151.04 tok/s`), `draft-mtp n_max=1` (`-n 750` LRU) **`+1.1%–1.7%`** (`175.7 → 178.7 tok/s`) | Adds 1-row-per-block non-temporal `vec128` GEMV kernels in `mmvf.cu` for large-`K`, small-`N` shapes (`mul_mat_vec_bf16_rpb_vec128_rdna3` with `out_scale`/`out_silu` epilogue for Qwen4 `hc_*_down_inject` `[8192×260]` and `mul_mat_vec_f32_rpb_vec128_rdna3` for `ffn_gate_inp` `[2048×256]`) plus upfront non-temporal 4-way weight prefetch in `mul_mat_vec_bf16_hc_pre_gated_rdna3`. |
+| **256-thread `128×128` `Q3_K`/`Q5_K` MMQ tiles (`0113576`)** | Qwen4 `pp2048` **`+0.19%–0.84%`** (`4,605.7 → 4,644.4` / `4,586.9 → 4,595.7 tok/s`); isolated `Q5_K` `qkv`/`q` **`+3.4%–3.7%`** | Updates `mmq-config-rdna3.cuh` `J=128` (`fallback=false`) for `Q3_K` and `Q5_K` from `128`-thread `I=64` to `256`-thread `I=128, J=128`, matching RDNA 3.5 / RDNA 4. |
 
-## Benchmarks (`v0.6` `40e6106` vs `v0.7` `2e4016f`, same-session)
+## Benchmarks (`v0.7` `2e4016f` vs `v0.8` `0113576`, same-session)
 
-### Muse Glimmer 1.5 (`30B UD-Q4_K_XL`, `q8_0/q8_0` KV, `-fa 1`)
+### Muse Glimmer 1.5 (`30B UD-Q4_K_XL`, `q8_0/q8_0` KV, `-b 2048 -ub 2048 -lm dio --prio 2 --poll 100`)
 
-| Workload | `v0.6` (`40e6106`) | `v0.7` (`2e4016f`) | Delta |
+| Workload | `v0.6` (`40e6106`) | `v0.7` (`2e4016f`) | `v0.8` (`0113576`) | `v0.8` vs `v0.7` |
+| :--- | ---: | ---: | ---: | :--- |
+| **Raw Decode `tg128`** (`d=0`) | `51.5 tok/s` | `51.20 ± 0.01 tok/s` | **`51.07–51.36 tok/s`** | flat (`+20.4%` vs base `42.7`) |
+| **Prefill `pp2048`** (`d=0`, `-r 3`) | — | `1,165.14 ± 1.27 tok/s` | **`1,171.22 ± 0.98 tok/s`** | `+0.5%` |
+| **Verify `pp8 @ d=64K`** (`-ub 2048`, `-r 3`) | — | `209.51 ± 5.50 tok/s` (`38.18 ms`) | **`266.08 ± 1.49 tok/s`** (`30.07 ms`) | **`+27.0%` (`-8.12 ms`)** |
+| **Verify `pp8 @ d=128K`** (`-ub 2048`, `-r 3`) | `141.81 ± 6.65` | `175.69 ± 10.59 tok/s` (`45.53 ms`) | **`224.92 ± 14.37 tok/s`** (`35.57 ms`) | **`+28.0%`** (`+58.6%` vs `v0.6`) |
+| **Verify `pp8 @ d=256K`** (`-ub 2048`, `-r 3`) | `95.69 ± 2.00` | `133.45 ± 5.22 tok/s` (`59.95 ms`) | **`189.73 ± 10.66 tok/s`** (`42.17 ms`) | **`+42.2%`** (`+98.3%` vs `v0.6`) |
+| **DFlash-2 Code + LoRA `:1.1`** (`quicksort`, `-n 512`) | `32.27 ms/cy` | `31.83 ms/cy` (`139.58 tok/s`, `4.43 tok/cy`) | **`31.74 ms/cy`** (`141.24 tok/s`, `4.47 tok/cy`) | **`-0.3%` ms/cy** (`+1.2%` t/s) |
+| **DFlash-2 Prose + LoRA `:1.1`** (`Infinity Cache`, `-n 512`) | `31.57 ms/cy` | `31.42 ms/cy` (`93.48 tok/s`, `2.93 tok/cy`) | **`31.36 ms/cy`** (`82.72 tok/s`, `2.59 tok/cy`) | **`-0.2%` ms/cy** *(acc drift)* |
+| **DFlash-2 Code + LoRA @ `d≈64K`** (`-c 131072 -ub 2048 -n 256`) | — | `45.57 ms/cy` (`81.61 tok/s`, `3.64 tok/cy`) | **`36.62 ms/cy`** (`98.07 tok/s`, `3.58 tok/cy`) | **`-19.6%` ms/cy (`-8.95 ms/cy`, `+20.2%` t/s)** |
+
+*Standalone 13-layer `FLASH_ATTN_EXT q8_0/q8_0` micro-benchmark (`nh=32, nkv=2, d=128, q=8, implicit_causal`, `PB=48`):*
+- `2048` (`SWA-2048`): `v0.7` `1.84 ms` → **`v0.8` `1.35 ms`** (`-26.6%`)
+- `64K`: `v0.6` `13.26` → `v0.7` `9.78` → **`v0.8` `6.08 ms`** (`-37.8%` vs `v0.7`, `-54.1%` vs `v0.6`)
+- `128K`: `v0.6` `24.60` → `v0.7` `16.33` → **`v0.8` `7.49 ms`** (`-54.1%` vs `v0.7`, `-69.6%` vs `v0.6`)
+- `256K`: `v0.6` `48.41` → `v0.7` `31.97` → **`v0.8` `11.62 ms`** (`-63.7%` vs `v0.7`, `-76.0%` vs `v0.6`)
+- `512K`: `v0.6` `97.91` → `v0.7` `63.71` → **`v0.8` `21.24 ms`** (`-66.7%` vs `v0.7`, `-78.3%` vs `v0.6`)
+
+*Note on short-context `Prose+LoRA`:* That prompt finishes at `668` total tokens (`< 1024`), so WMMA FA does not run; cycle time stayed flat/slightly faster (`31.42 → 31.36 ms/cy`, `-0.2%`), while a `--temp 0` 1-ULP tie-break shifted acceptance from `2.93` to `2.59 tok/cycle` (`93.48 → 82.72 tok/s`).
+
+### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `q8_0/q8_0` KV, `-b 2048 -ub 2048 -lm dio --prio 2 --poll 100`)
+
+| Workload | `v0.7` (`2e4016f`) | `v0.8` (`0113576`) | Delta |
 | :--- | ---: | ---: | :--- |
-| **Verify `pp8 @ d=32K`** (`-ub 512`, `-r 3`) | `238.34 ± 10.12 tok/s` (`33.57 ms`) | **`243.94 ± 9.27 tok/s`** (`32.79 ms`) | **`+2.4%` (`-0.77 ms`)** |
-| **Verify `pp8 @ d=64K`** (`-ub 512`, `-r 3`) | `199.57 ± 3.69 tok/s` (`40.09 ms`) | **`206.78 ± 2.85 tok/s`** (`38.69 ms`) | **`+3.6%` (`-1.40 ms`)** |
-| **Verify `pp8 @ d=128K`** (`-ub 512` default, `-r 5`) | `142.50 ± 10.22 tok/s` (`56.14 ms`) | **`149.66 ± 8.15 tok/s`** (`53.45 ms`) | **`+5.0%` (`-2.69 ms`)** |
-| **Verify `pp8 @ d=128K`** (`-b 2048 -ub 2048 -lm dio`, `-r 3`) | `141.81 ± 6.65 tok/s` (`56.41 ms`) | **`175.69 ± 10.59 tok/s`** (`45.53 ms`) | **`+23.9%` (`-10.88 ms`)** |
-| **Verify `pp8 @ d=256K`** (`-b 2048 -ub 2048 -lm dio`, `-r 5`) | `95.69 ± 2.00 tok/s` (`83.60 ms`) | **`133.45 ± 5.22 tok/s`** (`59.95 ms`) | **`+39.5%` (`-23.66 ms`)** |
-| **DFlash-2 Code + LoRA `:1.1`** (`quicksort`, `-n 512`, `372/963`) | `32.27 ms/cy` (`113.9 tok/s`) | **`31.81 ms/cy`** (`115.6 tok/s`) | **`-1.4%` ms/cy (`+1.4%` t/s)** |
-| **DFlash-2 Prose + LoRA `:1.1`** (`Infinity Cache`, `-n 512`, `323/1301`) | `31.57 ms/cy` (`86.1 tok/s`) | `31.67 ms/cy` (`85.8 tok/s`) | flat *(ABBA: `-1.1%` ms/cy)* |
-| **DFlash-2 Code + LoRA @ `d≈34K`** (`-ub 2048 -n 128`, `651/651`) | `161.9 tok/s` (`986.1` pp) | **`167.6 tok/s`** (`992.2` pp) | **`+3.5%`** |
-| **DFlash-2 Code + LoRA @ `d≈64K`** (`-c 131072 -ub 2048 -n 256`) | `45.44 ms/cy` (`93.5 tok/s`, `195/407`) | **`43.76 ms/cy`** (`121.4 tok/s`, `207/332`) | **`-3.7%` ms/cy (`-1.68 ms/cy`)** |
-
-*Note 1 — `128K` flag check (`PB=18`, `d=131072`, `-r 3`, `2e4016f`):* Both `-ub 2048` and `-lm dio` are required to unlock the full `+23.9%` / `+39.5%` speedup on Windows 11 (`OFF` is `GGML_HIP_NO_FATTN_GQA_Q8=1` in the `2e4016f` binary, matching `v0.6`):
-- `-b 512 -ub 512 -lm dio`: **`151.36 ± 11.81 tok/s`** (`52.85 ms`, `+6.7%` vs `141.81`)
-- `-b 2048 -ub 2048 -lm mmap`: **`152.03 ± 9.68 tok/s`** (`52.62 ms`, `+7.2%` vs `141.81`)
-- `-b 2048 -ub 2048 -lm dio`: **`175.69 ± 10.59 tok/s`** (`45.53 ms`, **`+23.9%`** vs `141.81`)
-
-*Note 2 — `parallel_blocks` sweep & `512K` micro-bench:* Optional `GGML_HIP_FATTN_GQA_PB=108` reached `186.46 ± 13.05 tok/s` (`+31.5%` vs `OFF`, `+6.1%` vs `PB=18`) at `128K` and `134.15 ± 5.50 tok/s` (`+0.5%`, flat) at `256K` in `llama-bench`. In the standalone 13-layer `q8_0` micro-benchmark (`nh=32, nkv=2, d=128, implicit_causal`), `PB=18` cut attention latency by **`-30.9%` at `128K`**, **`-34.3%` at `256K`** (`48.44 → 31.84 ms`), and **`-37.1%` at `512K`** (`98.49 → 61.95 ms`; `PB=72`: `58.42 ms`, `-40.7%`). Avoid `PB=24` (`384` blocks causes a `3+1` tail wave).
-
-*Note 3 — `d≈64K` acceptance:* On the `d≈64K` run, `93.5 → 121.4 tok/s` includes a 1-ULP tie-break acceptance shift after `109` shared chars (`195/407 → 207/332`); **`ms/cycle` (`45.44 → 43.76`, `-1.68 ms/cy`)** isolates the real kernel speedup. Both `OFF=1` and `OFF=0` finished cleanly.*
-
-### Isolated `2e4016f` Pinned H2D Staging ABBA (`NO_HOST_STAGE=1` vs `0`, identical acceptance)
-
-| Prompt | Unstaged `ms/cy` (`tok/s`) | Staged `ms/cy` (`tok/s`) | Delta |
-| :--- | ---: | ---: | :--- |
-| Code + LoRA `:1.1` (`372/963`) | `32.34 ms/cy` (`113.7 tok/s`) | **`31.71 ms/cy`** (`116.0 tok/s`) | **`-0.63 ms/cy` (`+2.0%`)** |
-| Prose + LoRA `:1.1` (`323/1301`) | `32.07 ms/cy` (`84.8 tok/s`) | **`31.73 ms/cy`** (`85.7 tok/s`) | **`-0.34 ms/cy` (`+1.1%`)** |
-
-### Qwen4-35B-A3B (`Q3_K_M`, `PLE` on CPU, `q8_0/q8_0` KV)
-
-*Verified flat vs `v0.6` (`-ub 512 -r 3` warm ABBA, `NO_HOST_STAGE=1` vs `0`): `pp2048` `3,127.89 ± 24.77` vs `3,112.79` (`-0.5%`), `tg128` `147.36 ± 0.92` vs `146.89` (`-0.3%`). `draft-mtp n_max=1`: `169.8 → 175.7 tok/s` mean (warm `178.8 → 178.9`).*
+| **Prefill `pp2048` (`d=0`, run 1 / run 2)** | `4,605.65 ± 48.77` / `4,586.93 ± 38.21` | **`4,644.40 ± 20.83`** / **`4,595.72 ± 18.76 tok/s`** | **`+0.84%`** / `+0.19%` |
+| **Prefill `pp2048` (`d=64K`, `-r 1`)** | `3,581.31 tok/s` | **`3,604.89 tok/s`** | **`+0.66%`** |
+| **Raw Decode `tg128` (`d=0`, `-r 5`)** | `148.25 ± 1.42 tok/s` | **`151.04 ± 0.73 tok/s`** | **`+1.88%`** |
+| **Long-Context Decode `tg128` (`d=64K`, `-r 1`)** | `118.60 tok/s` | **`118.48 tok/s`** | `-0.10%` *(flat)* |
+| **`draft-mtp n_max=1` (`-n 300`, LRU)** | `177.5 tok/s` | **`178.0 tok/s`** | `+0.3%` |
+| **`draft-mtp n_max=1` (`-n 750`, LRU)** | `175.7 tok/s` *(ABAB: `168.0` / `174.5`)* | **`178.7 tok/s`** *(ABAB: `169.8` / `176.5`)* | **`+1.7%`** *(ABAB: `+1.1%`)* |
 
 ## Verification
 
-- `test-backend-ops test -o FLASH_ATTN_EXT -p "type_K=q8_0,type_V=q8_0"`: **`378/378` passed**.
-- Greedy parity (`NO_HOST_STAGE=1` vs `0`, short prompt `-n 128`): **`671/671` chars bitwise exact**.
-- Greedy parity (`GQA <4,4,8>` `01d7439` at `d≈34K`, `-ub 2048 -n 128`): **`651/651` chars bitwise exact**.
-- Greedy parity (`GQA <4,4,8>` at `d≈64K`, `-ub 2048 -n 256`, 34-repeat prompt): `109` shared chars before a harmless 1-ULP tie-break (`OFF=0` produced cleaner `#include <vector>` code).
+- `test-backend-ops` (`ROCm0`): **`3,194 / 3,194` passed** across 7 suites:
+  - `FLASH_ATTN_EXT` (`q8_0/q8_0`): **`378/378`**, plus standalone `256K` vs `OFF`: `max_abs = 5.270e-05`, `rmse = 9.332e-06`
+  - `MUL_MAT`: `q4_K` **`147/147`**, `q3_K` **`55/55`**, `q5_K` **`92/92`**, `f32` **`326/326`**, `bf16` **`241/241`**
+  - `MUL_MAT_FUSION`: **`1,955/1,955`**
+- `test-qwen4-hip-kernels`: all `hc_up+DSV4_HC_PRE_GATED` (`max_abs_err = 4.47e-08`), `HC_POST+RMS_NORM+MUL`, and `moe_router_topk_256` checks passed.
 
 ## Tested & Reverted
 
-- `flash_attn_ext_vec_q8_0_gqa_rdna3`: `PREFETCH_V` (`244` VGPR → `5` waves/SIMD, slower), `KQ_IN_LDS` (`2.79` vs `2.63 ms`), `NTHREADS_KQ=16` (`3.17–3.25 ms`), and `K->ne[1] < 16384` (short ctx / `SWA-2048` layers prefer `2x1`).
-- `mmq-few.cu`: `NWARPS=4` (`2.41 ms`) and `NWARPS=2` (`1.68 ms`) vs `NWARPS=8` (`1.57–1.77 ms`) on isolated `52` `attn_output [4096, 6656]` calls.
+- Scalar `dp4a`/`half2` cooperative `q8_0` FA (`230` VGPR, `50.55 ms` at `512K` vs WMMA `21.24 ms`).
+- `#pragma unroll 1` on `ib`/`dt` in WMMA FA (regressed `512K` `27.99 → 42.39 ms`).
+- `mmq-few.cu` `NW=13` / `NW=16` (lost to `NW=8`) and `__launch_bounds__(256, 3)` on fused `Q4_K` `M=5..8` (compiler held `132` VGPRs, flat).
+- `GGML_HIP_NT_DENSE=1` on Muse `tg128` (`51.36 → 50.60 tok/s`).
 
-## Notes & Deferred to `v0.8-dev`
+## Notes
 
 - **Windows `--lora-scaled`:** Omit `C:` so it does not collide with `:SCALE` (e.g. `--lora-scaled \path\to\adapter.gguf:1.1`).
-- **Toggles:** `GGML_HIP_NO_FATTN_GQA_Q8=1`, `GGML_HIP_FATTN_GQA_PB=N`, `GGML_HIP_NO_HOST_STAGE=1`, `GGML_HIP_NO_LORA_FUSE=1`, `GGML_HIP_NO_DFLASH2_CONV_FUSE=1`, `GGML_HIP_F16_KV_CHUNK=N` (default `65536`; `0` disables), `GGML_HIP_NO_IMPLICIT_CAUSAL=1`, `LLAMA_SHARE_COMPUTE_BUFFERS=0`, `LLAMA_ATTN_ROT_DISABLE=1`.
-- **Deferred to `v0.8-dev`:** `mmq-few.cu` `416`-block tail balancing (`4.33` waves on `attn_output` and `ffn_down`) and `attn_q/k/v/gate` `26%8=2` warp-balance tuning (`544` blocks = `5.67` waves).
+- **Toggles:** `GGML_HIP_NO_FATTN_GQA_Q8=1`, `GGML_HIP_FATTN_GQA_COOP=0`, `GGML_HIP_FATTN_GQA_TK=32|64`, `GGML_HIP_FATTN_GQA_MIN_K=N` (default `1024`), `GGML_HIP_FATTN_GQA_PB=N`, `GGML_HIP_NO_HOST_STAGE=1`, `GGML_HIP_NO_LORA_FUSE=1`, `GGML_HIP_NO_DFLASH2_CONV_FUSE=1`, `GGML_HIP_F16_KV_CHUNK=N` (default `65536`; `0` disables), `GGML_HIP_NO_IMPLICIT_CAUSAL=1`, `LLAMA_SHARE_COMPUTE_BUFFERS=0`, `LLAMA_ATTN_ROT_DISABLE=1`.
 
 ## Windows Archive
 
-- **File:** `llama-beta-wave32-v0.7-win-gfx1100.zip` (`31.69 MiB`, 23 files, smoke-tested `commit 2e4016f`)
-- **SHA-256:** `DD6608FC670272511520C70D04162ADB30E4BD342DB87034B40AC826E2FC08B9`
+- **File:** `llama-beta-wave32-v0.8-win-gfx1100.zip` (`31.80 MiB`, 23 files, smoke-tested `commit 0113576`)
+- **SHA-256:** `8BE5CE01FA981B8392A9D9B1112B075915B447D3A549D0281C359DAB5C9187C0`
 - **Requirements:** AMD HIP SDK 6.4 runtime DLLs (`amdhip64_6.dll`, `hipblas.dll`) on `PATH`; `ggml-cpu.dll` targets `-march=native` (AVX2).
