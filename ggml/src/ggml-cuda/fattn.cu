@@ -892,6 +892,405 @@ static __global__ void flash_attn_ext_vec_q8_0_gqa_rdna3(
     }
 }
 
+// WMMA-accelerated cooperative-LDS 1x-KV-read Wave32 GQA q8_0 FlashAttention (gfx1100, D=128, gqa%16==0).
+// NW=8 warps load TK=32 K+V rows into LDS once; each warp handles 1 q_tok x 16 heads via:
+//   Q@K^T: 16x __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32 (native int8 q8_0/q8_1)
+//   P@V:   16x __builtin_amdgcn_wmma_f32_16x16x16_f16_w32 (dequantized V transposed once in LDS, FP32 accum)
+template <int TK = 32>
+__launch_bounds__(256, 1)
+static __global__ void flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(
+        const float * __restrict__ Q_ptr,
+        const char  * __restrict__ K_ptr,
+        const char  * __restrict__ V_ptr,
+        const half  * __restrict__ mask_ptr,
+        const int   * __restrict__ KV_max_ptr,
+        float       * __restrict__ dst_ptr,
+        float2      * __restrict__ dst_meta_ptr,
+        const float scale,
+        const int32_t ne01, const int32_t ne02,
+        const int32_t s01,  const int32_t s02,  const int32_t s03,
+        const int32_t ne11, const int32_t ne12,
+        const int32_t s11,  const int32_t s12,  const int64_t s13,
+        const int32_t s21,  const int32_t s22,  const int64_t s23,
+        const int32_t s31,  const int64_t s33) {
+#if defined(AMD_WMMA_256B_AVAILABLE)
+    using int32x4_t = __attribute__((__vector_size__(4 * sizeof(int32_t)))) int32_t;
+    using int32x8_t = __attribute__((__vector_size__(8 * sizeof(int32_t)))) int32_t;
+    using halfx16_t = __attribute__((ext_vector_type(16))) _Float16;
+    using floatx8_t = __attribute__((ext_vector_type(8))) float;
+
+    constexpr int D  = 128;
+    constexpr int NW = 8;
+    constexpr int NC_G = 16;
+    constexpr int NT = TK / 16;
+    static_assert(TK == 32, "tuned for TK=32");
+
+    const int lane   = threadIdx.x; // 0..31
+    const int warp   = threadIdx.y; // 0..7
+    const int l16    = lane & 15;   // 0..15 (M/N index in WMMA)
+    const int lhi    = lane >> 4;   // 0 or 1 (odd/even row pair in WMMA C/D)
+    const int ic0    = blockIdx.x * NW;
+    const int q_tok  = ic0 + warp;
+    const bool q_active = (q_tok < ne01);
+
+    const int gqa_ratio = ne02 / ne12;
+    const int ntiles_g  = gqa_ratio / NC_G;
+    const int g_tile    = blockIdx.z % ntiles_g;
+    const int kv_rem    = blockIdx.z / ntiles_g;
+    const int kv_head   = kv_rem % ne12;
+    const int sequence  = kv_rem / ne12;
+    const int head0     = kv_head * gqa_ratio + g_tile * NC_G;
+
+    const float * Q = Q_ptr + int64_t(sequence) * s03 + int64_t(head0) * s02 + int64_t(q_tok) * s01;
+    const char  * K = K_ptr + int64_t(sequence) * s13 + int64_t(kv_head) * s12;
+    const char  * V = V_ptr + int64_t(sequence) * s23 + int64_t(kv_head) * s22;
+
+    const bool implicit_causal = mask_ptr && s31 < 0;
+    const half * maskh = (mask_ptr && !implicit_causal && q_active) ? (mask_ptr + int64_t(sequence) * s33 + int64_t(q_tok) * s31) : nullptr;
+    const int32_t lim_reg = (implicit_causal && q_active) ? ((const int32_t *) mask_ptr)[q_tok] : ne11;
+
+    // 16B-aligned padded strides enable ds_read_b128 (8x fewer LDS ops than u16!)
+    __shared__ __align__(16) int32_t  K_qs_s[TK][D / 4 + 4];      //  4,608 B
+    __shared__ __align__(16) float    K_d_s[TK][D / QK8_0];       //    512 B
+    __shared__ __align__(16) _Float16 V_f16_s[D][TK + 8];         // 10,240 B (transposed, dequantized once, 16B-aligned rows)
+    __shared__ __align__(16) float    Q_d_s[NW][NC_G][D / QK8_0]; //  2,048 B
+    __shared__ __align__(16) _Float16 P_s[NW][NC_G][TK + 8];      // 10,240 B (reused for Q quant at startup, 16B-aligned rows)
+    // Total LDS = 27,648 B (27.0 KB -> 2 blocks/CU = 54.0 KB < 64 KB!)
+
+    // Quantize Q (16 heads x D=128) to q8_1 once; hold Q_i8 in 32 VGPRs per thread.
+    // Fold log2(e) into softmax scale so inner loop uses single-cycle hardware v_exp_f32 (exp2f).
+    constexpr float LOG2E = 1.44269504088896340736f;
+    int32_t * Q_tmp_i32 = (int32_t *) &P_s[warp][0][0];
+    float2  * Q_tmp_ds  = (float2 *)  (Q_tmp_i32 + D / 4);
+    int32x4_t Q_i8[4][2];
+    for (int g = 0; g < NC_G; ++g) {
+        if (q_active) {
+            quantize_q8_1_to_shared<float2, 32>(Q + int64_t(g) * s02, scale, Q_tmp_i32, Q_tmp_ds);
+        }
+        ggml_cuda_syncwarp();
+        if (q_active && lane < 4) {
+            Q_d_s[warp][g][lane] = Q_tmp_ds[lane].x * LOG2E;
+        }
+        if (l16 == g) {
+#pragma unroll
+            for (int ib = 0; ib < 4; ++ib) {
+                if (q_active) {
+                    Q_i8[ib][0] = { Q_tmp_i32[ib * 8 + 0], Q_tmp_i32[ib * 8 + 1], Q_tmp_i32[ib * 8 + 2], Q_tmp_i32[ib * 8 + 3] };
+                    Q_i8[ib][1] = { Q_tmp_i32[ib * 8 + 4], Q_tmp_i32[ib * 8 + 5], Q_tmp_i32[ib * 8 + 6], Q_tmp_i32[ib * 8 + 7] };
+                } else {
+                    Q_i8[ib][0] = { 0, 0, 0, 0 };
+                    Q_i8[ib][1] = { 0, 0, 0, 0 };
+                }
+            }
+        }
+        ggml_cuda_syncwarp();
+    }
+    __syncthreads();
+
+    // Hoist Q_d in LDS Q_d_s (broadcast read) and use uniform per-warp q8_0 loads below.
+
+    floatx8_t VKQ[8];
+#pragma unroll
+    for (int dt = 0; dt < 8; ++dt) {
+        VKQ[dt] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    }
+    float KQ_max[8];
+    float KQ_sum[8];
+#pragma unroll
+    for (int r = 0; r < 8; ++r) {
+        KQ_max[r] = -FLT_MAX / 2.0f;
+        KQ_sum[r] = 0.0f;
+    }
+
+    // Uniform per-warp q8_0 block mapping: eliminates 50/50 warp divergence in global K/V loads!
+    // warps 0..3 load rows 0..15 (ib = 0..3); warps 4..7 load rows 16..31 (ib = 0..3).
+    // Warps with ib=1,3 issue pure aligned int4 global_load_b128; warps with ib=0,2 issue uniform 5x dword.
+    const int ld_ib   = warp & 3;               // 0..3 (UNIFORM across warp!)
+    const int ld_row  = (warp >> 2) * 16 + (lane >> 1); // 0..31
+    const int ld_half = lane & 1;               // 0..1
+    const int ld_col0 = ld_ib * 8 + ld_half * 4;
+    const int ld_d0   = ld_ib * 32 + ld_half * 16;
+
+    const int k_VKQ_max = KV_max_ptr ? KV_max_ptr[sequence * gridDim.x + blockIdx.x] : ne11;
+    constexpr float KQ_MAX_OFFSET_LOG2 = FATTN_KQ_MAX_OFFSET * LOG2E;
+    const int stride_k_step = gridDim.y * TK;
+
+    auto load_q8_uniform = [&](const char * src, int ib, int32_t (&out)[4]) {
+        if (ib & 1) {
+            // ib=1,3: qs offsets +36, +104 (4B-aligned; check 16B)
+            const uint32_t * p = (const uint32_t *) src;
+            out[0] = (int32_t) p[0];
+            out[1] = (int32_t) p[1];
+            out[2] = (int32_t) p[2];
+            out[3] = (int32_t) p[3];
+        } else {
+            // ib=0,2: qs offsets +2, +70 (2B-aligned; uniform 5x dword + funnel shift)
+            const uint32_t * p = (const uint32_t *) (src - 2);
+            const uint32_t w0 = p[0], w1 = p[1], w2 = p[2], w3 = p[3], w4 = p[4];
+            out[0] = (int32_t) ((w0 >> 16) | (w1 << 16));
+            out[1] = (int32_t) ((w1 >> 16) | (w2 << 16));
+            out[2] = (int32_t) ((w2 >> 16) | (w3 << 16));
+            out[3] = (int32_t) ((w3 >> 16) | (w4 << 16));
+        }
+    };
+
+    // Pre-issue global load for the first tile (software pipelining!)
+    int32_t ktmp_next[4], vtmp_next[4];
+    float   kd_next = 0.0f, vd_next = 0.0f;
+    int k_VKQ_0 = blockIdx.y * TK;
+    if (k_VKQ_0 < k_VKQ_max) {
+        const int k_row = k_VKQ_0 + ld_row;
+        const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_row) * s11);
+        const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_row) * s21);
+        load_q8_uniform((const char *) (K_q8[ld_ib].qs + ld_half * 16), ld_ib, ktmp_next);
+        load_q8_uniform((const char *) (V_q8[ld_ib].qs + ld_half * 16), ld_ib, vtmp_next);
+        if (ld_half == 0) {
+            kd_next = __half2float(K_q8[ld_ib].d);
+        }
+        vd_next = __half2float(V_q8[ld_ib].d);
+    }
+
+    for (; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += stride_k_step) {
+        // Store prefetched tile into LDS (16B ds_write_b128 for K!)
+        *(int4 *) &K_qs_s[ld_row][ld_col0] = make_int4(ktmp_next[0], ktmp_next[1], ktmp_next[2], ktmp_next[3]);
+        if (ld_half == 0) {
+            K_d_s[ld_row][ld_ib] = kd_next;
+        }
+        {
+            const int8_t * vb = (const int8_t *) vtmp_next;
+#pragma unroll
+            for (int d = 0; d < 16; ++d) {
+                V_f16_s[ld_d0 + d][ld_row] = (_Float16) (vd_next * float(vb[d]));
+            }
+        }
+        __syncthreads();
+
+        // Issue global load for NEXT tile while WMMA runs on CURRENT tile!
+        const int k_next = k_VKQ_0 + stride_k_step;
+        if (k_next < k_VKQ_max) {
+            const int k_row = k_next + ld_row;
+            const block_q8_0 * K_q8 = (const block_q8_0 *) (K + int64_t(k_row) * s11);
+            const block_q8_0 * V_q8 = (const block_q8_0 *) (V + int64_t(k_row) * s21);
+            load_q8_uniform((const char *) (K_q8[ld_ib].qs + ld_half * 16), ld_ib, ktmp_next);
+            load_q8_uniform((const char *) (V_q8[ld_ib].qs + ld_half * 16), ld_ib, vtmp_next);
+            if (ld_half == 0) {
+                kd_next = __half2float(K_q8[ld_ib].d);
+            }
+            vd_next = __half2float(V_q8[ld_ib].d);
+        }
+
+        const bool skip_warp = !q_active || (implicit_causal && k_VKQ_0 > lim_reg);
+        if (!skip_warp) {
+            const bool need_mask = !implicit_causal ? (maskh != nullptr) : (k_VKQ_0 + TK > lim_reg);
+
+            // 1) Q @ K^T via 16x wmma_i32_16x16x16_iu8_w32 (ib-outer hoists Q_d loads across nt=0,1!)
+            float KQ[NT][8];
+#pragma unroll
+            for (int nt = 0; nt < NT; ++nt) {
+#pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    KQ[nt][r] = 0.0f;
+                }
+            }
+#pragma unroll
+            for (int ib = 0; ib < 4; ++ib) {
+                const float kd0 = K_d_s[l16][ib];
+                const float kd1 = K_d_s[16 + l16][ib];
+                const int32x4_t k00 = *(const int32x4_t *) &K_qs_s[l16][ib * 8 + 0];
+                const int32x4_t k01 = *(const int32x4_t *) &K_qs_s[l16][ib * 8 + 4];
+                const int32x4_t k10 = *(const int32x4_t *) &K_qs_s[16 + l16][ib * 8 + 0];
+                const int32x4_t k11 = *(const int32x4_t *) &K_qs_s[16 + l16][ib * 8 + 4];
+                int32x8_t dot0 = { 0, 0, 0, 0, 0, 0, 0, 0 };
+                int32x8_t dot1 = { 0, 0, 0, 0, 0, 0, 0, 0 };
+                dot0 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][0], true, k00, dot0, false);
+                dot0 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][1], true, k01, dot0, false);
+                dot1 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][0], true, k10, dot1, false);
+                dot1 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, Q_i8[ib][1], true, k11, dot1, false);
+#pragma unroll
+                for (int r = 0; r < 8; ++r) {
+                    const float qd = Q_d_s[warp][2 * r + lhi][ib];
+                    KQ[0][r] += float(dot0[r]) * (kd0 * qd);
+                    KQ[1][r] += float(dot1[r]) * (kd1 * qd);
+                }
+            }
+            if (need_mask) {
+#pragma unroll
+                for (int nt = 0; nt < NT; ++nt) {
+                    const int k_abs = k_VKQ_0 + nt * 16 + l16;
+                    const float mv = implicit_causal ? ((k_abs <= lim_reg) ? 0.0f : -INFINITY) : (__half2float(maskh[k_abs]) * LOG2E);
+#pragma unroll
+                    for (int r = 0; r < 8; ++r) {
+                        KQ[nt][r] += mv;
+                    }
+                }
+            }
+
+            // 2) Online softmax using native exp2f (v_exp_f32!)
+#pragma unroll
+            for (int r = 0; r < 8; ++r) {
+                float m_new = fmaxf(KQ_max[r], fmaxf(KQ[0][r], KQ[1][r]) + KQ_MAX_OFFSET_LOG2);
+#pragma unroll
+                for (int offset = 8; offset >= 1; offset >>= 1) {
+                    m_new = fmaxf(m_new, ggml_cuda_shfl_xor(m_new, offset, WARP_SIZE));
+                }
+                const float m_scale = exp2f(KQ_max[r] - m_new);
+                KQ_max[r] = m_new;
+                const float p0 = exp2f(KQ[0][r] - m_new);
+                const float p1 = exp2f(KQ[1][r] - m_new);
+                KQ_sum[r] = KQ_sum[r] * m_scale + (p0 + p1);
+                const int m_head = 2 * r + lhi;
+                P_s[warp][m_head][l16]      = (_Float16) p0;
+                P_s[warp][m_head][16 + l16] = (_Float16) p1;
+#pragma unroll
+                for (int dt = 0; dt < 8; ++dt) {
+                    VKQ[dt][r] *= m_scale;
+                }
+            }
+            ggml_cuda_syncwarp();
+
+            // 3) P @ V via 16x wmma_f32_16x16x16_f16_w32 (unroll 1 cuts VGPRs below 242!)
+            const int4 * P_row0 = (const int4 *) &P_s[warp][l16][0];
+            const int4 * P_row1 = (const int4 *) &P_s[warp][l16][16];
+            halfx16_t A_p0, A_p1;
+            {
+                const int4 a0 = P_row0[0], a1 = P_row0[1];
+                const int4 b0 = P_row1[0], b1 = P_row1[1];
+                memcpy(&A_p0, &a0, 16); memcpy(((char *) &A_p0) + 16, &a1, 16);
+                memcpy(&A_p1, &b0, 16); memcpy(((char *) &A_p1) + 16, &b1, 16);
+            }
+#pragma unroll
+            for (int dt = 0; dt < 8; ++dt) {
+                const int d_col = dt * 16 + l16;
+                const int4 * V_row0 = (const int4 *) &V_f16_s[d_col][0];
+                const int4 * V_row1 = (const int4 *) &V_f16_s[d_col][16];
+                halfx16_t B_v0, B_v1;
+                const int4 v00 = V_row0[0], v01 = V_row0[1];
+                const int4 v10 = V_row1[0], v11 = V_row1[1];
+                memcpy(&B_v0, &v00, 16); memcpy(((char *) &B_v0) + 16, &v01, 16);
+                memcpy(&B_v1, &v10, 16); memcpy(((char *) &B_v1) + 16, &v11, 16);
+                VKQ[dt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(A_p0, B_v0, VKQ[dt]);
+                VKQ[dt] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(A_p1, B_v1, VKQ[dt]);
+            }
+        }
+        __syncthreads();
+    }
+
+    if (!q_active) {
+        return;
+    }
+
+    // Direct coalesced writeout — zero cross-warp reduction!
+    // Note combine kernel expects natural-log max in dst_meta_ptr.x!
+    constexpr float LN2 = 0.69314718055994530942f;
+#pragma unroll
+    for (int r = 0; r < 8; ++r) {
+        float kqsum = KQ_sum[r];
+#pragma unroll
+        for (int offset = 8; offset >= 1; offset >>= 1) {
+            kqsum += ggml_cuda_shfl_xor(kqsum, offset, WARP_SIZE);
+        }
+        const int m_head = 2 * r + lhi;
+        const int64_t row_idx = (int64_t(sequence) * ne01 + q_tok) * ne02 + head0 + m_head;
+        float * out_row = dst_ptr + (row_idx * gridDim.y + blockIdx.y) * D;
+#pragma unroll
+        for (int dt = 0; dt < 8; ++dt) {
+            float val = VKQ[dt][r];
+            if (gridDim.y == 1) {
+                val = fattn_normalize(val, kqsum);
+            }
+            out_row[dt * 16 + l16] = val;
+        }
+        if (gridDim.y > 1 && l16 == 0) {
+            dst_meta_ptr[row_idx * gridDim.y + blockIdx.y] = make_float2(KQ_max[r] * LN2, kqsum);
+        }
+    }
+#else
+    GGML_UNUSED_VARS(Q_ptr, K_ptr, V_ptr, mask_ptr, KV_max_ptr, dst_ptr, dst_meta_ptr, scale,
+        ne01, ne02, s01, s02, s03, ne11, ne12, s11, s12, s13, s21, s22, s23, s31, s33);
+    NO_DEVICE_CODE;
+#endif // defined(AMD_WMMA_256B_AVAILABLE)
+}
+
+static void launch_flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int pb_override) {
+    const ggml_tensor * Q    = dst->src[0];
+    const ggml_tensor * K    = dst->src[1];
+    const ggml_tensor * V    = dst->src[2];
+    const ggml_tensor * mask = dst->src[3];
+
+    const bool implicit_causal = mask && mask->type == GGML_TYPE_I32 && mask->ne[0] == 1;
+    const int ntiles_x   = (Q->ne[1] + 8 - 1) / 8;
+    const int gqa_ratio  = Q->ne[2] / K->ne[2];
+    const int ntiles_g   = gqa_ratio / 16;
+    const int ntiles_dst = ntiles_x * ntiles_g * K->ne[2] * Q->ne[3];
+    const int n_kv       = K->ne[1];
+    const int ntiles_KV  = n_kv / 32;
+
+    cudaStream_t main_stream = ctx.stream();
+    ggml_cuda_pool & pool = ctx.pool();
+
+    ggml_cuda_pool_alloc<int>    KV_max(pool);
+    ggml_cuda_pool_alloc<float>  dst_tmp(pool);
+    ggml_cuda_pool_alloc<float2> dst_tmp_meta(pool);
+
+    if (implicit_causal && n_kv % FATTN_KQ_STRIDE == 0) {
+        const dim3 blocks_num_KV_max(ntiles_x, Q->ne[3], 1);
+        const dim3 block_dim_KV_max(WARP_SIZE, 1, 1);
+        KV_max.alloc(blocks_num_KV_max.x * blocks_num_KV_max.y);
+        ggml_cuda_kernel_launch(flash_attn_implicit_causal_to_KV_max<8>,
+            ggml_cuda_kernel_launch_params(blocks_num_KV_max, block_dim_KV_max, 0, main_stream),
+            (const int32_t *) mask->data, KV_max.ptr, (int) Q->ne[1], n_kv);
+        CUDA_CHECK(cudaGetLastError());
+    }
+
+    const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
+    const int target_blocks = nsm;
+    int parallel_blocks = pb_override > 0 ? pb_override : std::max(1, (target_blocks + ntiles_dst - 1) / std::max(1, ntiles_dst));
+    parallel_blocks = std::min(parallel_blocks, ntiles_KV);
+    if (parallel_blocks < 1) {
+        parallel_blocks = 1;
+    }
+
+    if (parallel_blocks > 1) {
+        dst_tmp.alloc(parallel_blocks * ggml_nelements(dst));
+        dst_tmp_meta.alloc(parallel_blocks * ggml_nrows(dst));
+    }
+
+    float scale = 1.0f;
+    memcpy(&scale, (const float *) dst->op_params + 0, sizeof(float));
+
+    const dim3 blocks_num(ntiles_x, parallel_blocks, ntiles_g * K->ne[2] * Q->ne[3]);
+    const dim3 block_dim(WARP_SIZE, 8, 1);
+    ggml_cuda_kernel_launch(flash_attn_ext_vec_q8_0_gqa_wmma_rdna3<32>,
+        ggml_cuda_kernel_launch_params(blocks_num, block_dim, 0, main_stream),
+        (const float *) Q->data,
+        (const char *) K->data,
+        (const char *) V->data,
+        mask ? (const half *) mask->data : nullptr,
+        KV_max.ptr,
+        parallel_blocks > 1 ? dst_tmp.ptr : (float *) dst->data,
+        dst_tmp_meta.ptr,
+        scale,
+        (int32_t) Q->ne[1], (int32_t) Q->ne[2],
+        int32_t(Q->nb[1] / sizeof(float)), int32_t(Q->nb[2] / sizeof(float)), int32_t(Q->nb[3] / sizeof(float)),
+        (int32_t) K->ne[1], (int32_t) K->ne[2],
+        int32_t(K->nb[1]), int32_t(K->nb[2]), int64_t(K->nb[3]),
+        int32_t(V->nb[1]), int32_t(V->nb[2]), int64_t(V->nb[3]),
+        mask ? (implicit_causal ? -1 : int32_t(mask->nb[1] / sizeof(half))) : 0,
+        mask ? (implicit_causal ?  0 : int64_t(mask->nb[3] / sizeof(half))) : 0
+    );
+    CUDA_CHECK(cudaGetLastError());
+
+    if (parallel_blocks > 1) {
+        const dim3 block_dim_combine(128, 1, 1);
+        const dim3 blocks_num_combine(Q->ne[1], Q->ne[2], Q->ne[3]);
+        const size_t nbytes_shared_combine = parallel_blocks * sizeof(float2);
+        ggml_cuda_kernel_launch(flash_attn_combine_results<128>,
+            ggml_cuda_kernel_launch_params(blocks_num_combine, block_dim_combine, nbytes_shared_combine, main_stream),
+            dst_tmp.ptr, dst_tmp_meta.ptr, (float *) dst->data, parallel_blocks);
+        CUDA_CHECK(cudaGetLastError());
+    }
+}
+
 template <int NC_Q, int NC_G, int NTHREADS_KQ>
 static void launch_flash_attn_ext_vec_q8_0_gqa_rdna3(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int pb_override) {
     const ggml_tensor * Q    = dst->src[0];
@@ -1011,7 +1410,11 @@ static bool ggml_cuda_flash_attn_ext_vec_try_q8_0_gqa_rdna3(ggml_backend_cuda_co
     }
     // Use GQA-shared <4,4,8> kernel only for long KV caches (K->ne[1] >= 16384) where 8x lower KV reads
     // beat fattn-vec (2x1)'s higher wave occupancy; SWA-2048 layers and short contexts stay on fattn-vec.
-    if (K->ne[1] < 16384 || K->ne[1] % 128 != 0) {
+    static const int min_k = [] {
+        const char * env = getenv("GGML_HIP_FATTN_GQA_MIN_K");
+        return env != nullptr ? std::atoi(env) : 1024;
+    }();
+    if (K->ne[1] < min_k || K->ne[1] % 128 != 0) {
         return false;
     }
     if (mask && !(mask->type == GGML_TYPE_F16 || (mask->type == GGML_TYPE_I32 && mask->ne[0] == 1))) {
@@ -1022,6 +1425,17 @@ static bool ggml_cuda_flash_attn_ext_vec_try_q8_0_gqa_rdna3(ggml_backend_cuda_co
     }
     const int gqa_ratio = Q->ne[2] / K->ne[2];
     if (Q->ne[2] % K->ne[2] != 0 || gqa_ratio % 4 != 0) {
+        return false;
+    }
+    static const int coop_mode = [] {
+        const char * env = getenv("GGML_HIP_FATTN_GQA_COOP");
+        return env != nullptr ? std::atoi(env) : 3;
+    }();
+    if (coop_mode == 3 && gqa_ratio % 16 == 0) {
+        launch_flash_attn_ext_vec_q8_0_gqa_wmma_rdna3(ctx, dst, pb_override);
+        return true;
+    }
+    if (K->ne[1] < 16384) {
         return false;
     }
     launch_flash_attn_ext_vec_q8_0_gqa_rdna3<4, 4, 8>(ctx, dst, pb_override);
